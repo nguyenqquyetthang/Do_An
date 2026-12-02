@@ -43,24 +43,68 @@ import { api } from "@/lib/api";
 import OperatorDashboardPage from "./OperatorDashboardPage";
 
 const AdminDashboardPage = () => {
-  const { programs, orders, users, ledgers, audit, programStats, currentUser } = useLottery();
+  const { programs, orders, users, ledgers, programStats, currentUser } = useLottery();
   const [serverStats, setServerStats] = useState<Awaited<ReturnType<typeof api.organizerStats>> | null>(null);
+  const [adminOverview, setAdminOverview] = useState<Awaited<ReturnType<typeof api.adminStats>> | null>(null);
+  const [recentAudit, setRecentAudit] = useState<Array<{
+    id: string;
+    at: string;
+    actor: string;
+    action: string;
+    entity: string;
+  }>>([]);
 
   useEffect(() => {
-    if (currentUser?.role === "ORGANIZER" || currentUser?.role === "ADMIN") {
+    if (currentUser?.role === "ADMIN") {
       api.organizerStats().then(setServerStats).catch(() => setServerStats(null));
+      api.adminStats().then(setAdminOverview).catch(() => setAdminOverview(null));
+      api.adminAudit()
+        .then((rows) =>
+          setRecentAudit(
+            rows.slice(0, 6).map((row) => ({
+              id: String(row.audit_id),
+              at: row.created_at,
+              actor: row.username || "system",
+              action: row.action,
+              entity: `${row.entity_type} ${row.entity_id ?? ""}`.trim(),
+            })),
+          ),
+        )
+        .catch(() => setRecentAudit([]));
+    } else if (currentUser?.role === "ORGANIZER") {
+      api.organizerStats().then(setServerStats).catch(() => setServerStats(null));
+      api.organizerAudit()
+        .then((rows) =>
+          setRecentAudit(
+            rows.slice(0, 6).map((row) => ({
+              id: String(row.audit_id),
+              at: row.created_at,
+              actor: row.username || row.actor_name || "system",
+              action: row.action,
+              entity: `${row.entity_type} ${row.entity_id ?? ""}`.trim(),
+            })),
+          ),
+        )
+        .catch(() => setRecentAudit([]));
     }
   }, [currentUser?.role]);
 
   if (currentUser?.role === "DRAW_OPERATOR") return <OperatorDashboardPage />;
 
-  const soldTotal = serverStats?.programs.reduce((sum, item) => sum + item.sold_tickets, 0) ?? Object.values(ledgers).reduce((sum, ledger) => sum + ledger.sold.size, 0);
-  const revenue = serverStats?.programs.reduce((sum, item) => sum + Number(item.revenue), 0) ?? programs.reduce(
-    (sum, program) => sum + (ledgers[program.id]?.sold.size ?? 0) * program.ticketPrice,
-    0,
-  );
-  const capacity = serverStats?.programs.reduce((sum, item) => sum + item.total_tickets, 0) ?? programs.reduce((sum, program) => sum + program.totalNumbers, 0);
+  const soldTotal = adminOverview?.stats.sold_tickets
+    ?? serverStats?.programs.reduce((sum, item) => sum + item.sold_tickets, 0)
+    ?? Object.values(ledgers).reduce((sum, ledger) => sum + ledger.sold.size, 0);
+  const revenue = adminOverview
+    ? Number(adminOverview.stats.revenue)
+    : serverStats?.programs.reduce((sum, item) => sum + Number(item.revenue), 0)
+      ?? programs.reduce((sum, program) => sum + (ledgers[program.id]?.sold.size ?? 0) * program.ticketPrice, 0);
+  const capacity = serverStats?.programs.reduce((sum, item) => sum + item.total_tickets, 0)
+    ?? programs.reduce((sum, program) => sum + program.totalNumbers, 0);
   const fillRate = capacity === 0 ? 0 : (soldTotal / capacity) * 100;
+  const totalOrdersCount = adminOverview?.stats.orders
+    ?? serverStats?.programs.reduce((sum, item) => sum + item.successful_orders + item.failed_orders, 0)
+    ?? orders.length;
+  const totalUsersCount = adminOverview?.stats.users ?? users.length;
 
   const chartData = serverStats?.programs.map((program) => ({
     name: program.program_code,
@@ -76,7 +120,7 @@ const AdminDashboardPage = () => {
   const dailyData = serverStats?.daily.map((item) => ({ day: item.day, sold: item.sold_tickets })) ?? [];
 
   const activePrograms = programs.filter(
-    (program) => program.status === "active" || program.status === "closed",
+    (program) => program.status === "active" || program.status === "closed" || program.status === "ended",
   );
 
   return (
@@ -90,7 +134,9 @@ const AdminDashboardPage = () => {
             {currentUser?.role === "ADMIN" ? "Bảng điều khiển quản trị" : "Bảng điều khiển nhà tổ chức"}
           </h1>
           <p className="mt-2 text-[13px] text-muted-foreground">
-            Tổng quan hoạt động của toàn bộ chương trình quay số do bạn tổ chức.
+            {currentUser?.role === "ADMIN"
+              ? "Tổng quan dữ liệu thực tế toàn hệ thống: chương trình, đơn hàng, người dùng và trao thưởng."
+              : "Tổng quan hoạt động của toàn bộ chương trình quay số do bạn tổ chức."}
           </p>
         </div>
         <div className="flex flex-wrap gap-3">
@@ -100,23 +146,35 @@ const AdminDashboardPage = () => {
               Tạo chương trình
             </Link>
           </Button>
-          <Button asChild variant="outline">
-            <Link to="/quan-tri/quay-so">
-              <Wand2 className="h-4 w-4" />
-              Bàn quay số
-            </Link>
-          </Button>
+          {currentUser?.role === "ADMIN" ? (
+            <Button asChild variant="outline">
+              <Link to="/quan-tri/quay-so">
+                <Wand2 className="h-4 w-4" />
+                Bàn quay số
+              </Link>
+            </Button>
+          ) : null}
         </div>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        <StatCard label="Chương trình" value={programs.length} icon={ClipboardList} hint="Gồm cả bản nháp" />
-        <StatCard label="Đơn hàng" value={serverStats?.programs.reduce((sum, item) => sum + item.successful_orders + item.failed_orders, 0) ?? orders.length} icon={Coins} hint="Thành công và thất bại" />
+        <StatCard
+          label="Chương trình"
+          value={adminOverview?.stats.programs ?? programs.length}
+          icon={ClipboardList}
+          hint={adminOverview ? `${adminOverview.stats.pending_review_programs} chương trình chờ duyệt` : "Gồm cả bản nháp"}
+        />
+        <StatCard
+          label="Đơn hàng"
+          value={totalOrdersCount}
+          icon={Coins}
+          hint={adminOverview ? `${adminOverview.stats.confirmed_orders} đơn đã xác nhận` : "Thành công và thất bại"}
+        />
         <StatCard
           label="Người dùng"
-          value={users.length}
+          value={totalUsersCount}
           icon={Users}
-          hint="Người mua vé và nhà tổ chức"
+          hint={adminOverview ? `${adminOverview.stats.total_winners} lượt trúng (${adminOverview.stats.awarded_winners} đã trao)` : "Người mua vé và nhà tổ chức"}
         />
         <StatCard label="Số dự thưởng đã bán" value={soldTotal} icon={Ticket} hint="Đã thanh toán thành công" />
         <StatCard
@@ -194,7 +252,7 @@ const AdminDashboardPage = () => {
           </div>
         </div>
 
-        <div className="rounded-xl border border-border bg-card p-6 shadow-e1">
+        <div className="rounded-xl border border-border bg-card p-6 shadow-e1 xl:col-span-2">
           <div className="flex items-center justify-between">
             <h2 className="flex items-center gap-2 text-[15px] font-semibold">
               <FileClock className="h-4 w-4 text-gold" />
@@ -207,11 +265,11 @@ const AdminDashboardPage = () => {
               </Link>
             </Button>
           </div>
-          <ul className="mt-5 space-y-3">
-            {[...audit]
-              .reverse()
-              .slice(0, 6)
-              .map((entry) => (
+          {recentAudit.length === 0 ? (
+            <p className="mt-5 text-[13px] text-muted-foreground">Chưa có hoạt động nào được ghi nhận.</p>
+          ) : (
+            <ul className="mt-5 grid gap-3 md:grid-cols-2">
+              {recentAudit.map((entry) => (
                 <li key={entry.id} className="flex items-start gap-3 rounded-md border border-border bg-secondary/25 p-3">
                   <span className="font-mono-nums mt-0.5 rounded-sm bg-background/70 px-2 py-0.5 text-[11px] text-muted-foreground">
                     {shortTime(entry.at)}
@@ -224,7 +282,8 @@ const AdminDashboardPage = () => {
                   </div>
                 </li>
               ))}
-          </ul>
+            </ul>
+          )}
         </div>
       </div>
 

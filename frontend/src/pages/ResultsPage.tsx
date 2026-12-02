@@ -11,7 +11,7 @@ import { useLottery } from "@/store/lottery";
 const ResultsPage = () => {
   const { programs } = useLottery();
   const finished = programs
-    .filter((program) => program.status === "published" || program.status === "closed")
+    .filter((program) => program.status === "published" || program.status === "closed" || program.status === "ended")
     .sort((a, b) => new Date(b.endAt).getTime() - new Date(a.endAt).getTime());
 
   const published = finished.filter((program) => program.status === "published");

@@ -1,1 +1,82 @@
-services: {}
+# Mirror of root docker-compose.yml adjusted for running from infra/ directory:
+#   docker compose -f infra/docker-compose.yml up -d --build
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: luckydraw-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-lottery_distribution}
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-luckydraw_dev_password}
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ../database/scripts/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ../database/scripts/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
+      - ../backups:/backups
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-lottery_distribution}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  backend:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      target: backend
+    container_name: luckydraw-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgresql://${DB_USER:-postgres}:${DB_PASSWORD:-luckydraw_dev_password}@postgres:5432/${DB_NAME:-lottery_distribution}
+      JWT_SECRET: ${JWT_SECRET:-change_this_to_a_long_random_jwt_secret_in_production}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:8080}
+      DB_POOL_MAX: ${DB_POOL_MAX:-20}
+      DB_STATEMENT_TIMEOUT_MS: ${DB_STATEMENT_TIMEOUT_MS:-15000}
+      LOG_TO_FILE: ${LOG_TO_FILE:-true}
+      LOG_FILE_PATH: /app/logs/app.log
+      AUTH_RATE_LIMIT_MAX: ${AUTH_RATE_LIMIT_MAX:-30}
+      API_RATE_LIMIT_MAX: ${API_RATE_LIMIT_MAX:-300}
+    ports:
+      - "${API_PORT:-3000}:3000"
+    volumes:
+      - backend_logs:/app/logs
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      target: frontend
+      args:
+        VITE_API_BASE_URL: /api
+    container_name: luckydraw-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-8080}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/healthz >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  postgres_data:
+  backend_logs:

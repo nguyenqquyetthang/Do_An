@@ -5,7 +5,8 @@ on:
   pull_request:
 
 jobs:
-  frontend-build:
+  build-and-unit-tests:
+    name: Build & Unit Tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -14,4 +15,49 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
+      - run: npm run typecheck
       - run: npm run build
+      - run: npm run build:api
+      - run: npm run test:unit
+
+  integration-and-security-tests:
+    name: Integration, Concurrency & Security Tests (PostgreSQL 16)
+    runs-on: ubuntu-latest
+    needs: build-and-unit-tests
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: lottery_distribution
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_postgres_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d lottery_distribution"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    env:
+      DATABASE_URL: postgresql://postgres:ci_postgres_password@127.0.0.1:5432/lottery_distribution
+      JWT_SECRET: ci-test-jwt-secret-key-minimum-32-characters
+      FRONTEND_ORIGIN: http://localhost:5173
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Initialize schema and seed database
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y postgresql-client
+          fi
+          PGPASSWORD=ci_postgres_password psql -h 127.0.0.1 -U postgres -d lottery_distribution -v ON_ERROR_STOP=1 -f database/scripts/init.sql
+          PGPASSWORD=ci_postgres_password psql -h 127.0.0.1 -U postgres -d lottery_distribution -v ON_ERROR_STOP=1 -f database/migrations/009_program_commitment_and_audit_hash.sql
+          PGPASSWORD=ci_postgres_password psql -h 127.0.0.1 -U postgres -d lottery_distribution -v ON_ERROR_STOP=1 -f database/scripts/seed.sql
+      - name: Run End-to-End, Concurrency & Edge-Case Tests
+        run: npm run test:integration
+      - name: Run Security & RBAC Matrix Tests
+        run: npm run test:security

@@ -22,7 +22,51 @@ export type ApiTicket = {
   price: string | number;
   status: "available" | "held" | "sold" | "void" | "unavailable";
   held_until: string | null;
+  is_mine?: boolean;
 };
+
+export type ApiAdminTicket = ApiTicket & {
+  program_id?: number;
+  program_name?: string;
+  username?: string | null;
+  full_name?: string | null;
+  order_code?: string | null;
+};
+
+export type ApiAuditEntry = {
+  audit_id: number;
+  created_at: string;
+  username?: string;
+  actor_username?: string;
+  actor_name?: string | null;
+  action: string;
+  entity_type: string;
+  entity_id?: string | null;
+  old_data?: Record<string, unknown> | null;
+  new_data?: Record<string, unknown> | null;
+  ip_address?: string | null;
+  user_agent?: string | null;
+  prev_hash?: string | null;
+  entry_hash?: string | null;
+};
+
+export type ApiAdminOrder = ApiOrder & {
+  username?: string;
+  full_name?: string;
+  email?: string;
+};
+
+export class ApiError extends Error {
+  status: number;
+  body: Record<string, unknown>;
+
+  constructor(message: string, status: number, body: Record<string, unknown>) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.body = body;
+  }
+}
 
 export type PaymentQrData = {
   orderId: number;
@@ -74,9 +118,10 @@ export type ApiOrder = {
 
 export type ApiPrizeWin = {
   winner_id: number;
-  claim_status: "pending" | "contacted" | "verified" | "awarded" | "rejected";
+  claim_status: "pending" | "contacted" | "verified" | "processing" | "awarded" | "failed" | "disputed" | "rejected";
   won_at: string;
   claimed_at?: string | null;
+  awarded_at?: string | null;
   ticket_number: string;
   order_code: string;
   program_id: number;
@@ -105,8 +150,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    throw new Error(body.error || `API request failed with status ${response.status}`);
+    const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    const message = typeof body.error === "string" ? body.error : `API request failed with status ${response.status}`;
+    throw new ApiError(message, response.status, body);
   }
   return response.json() as Promise<T>;
 }
@@ -381,15 +427,87 @@ export const api = {
     winner_count: number;
     algorithm_version: string;
   }>>("/operator/draws"),
-  operatorAudit: () => request<Array<{
-    audit_id: number;
-    action: string;
-    entity_type: string;
-    entity_id?: string;
-    new_data?: Record<string, unknown>;
-    created_at: string;
-    actor_name?: string;
-  }>>("/operator/audit"),
+  operatorAudit: () => request<ApiAuditEntry[]>("/operator/audit"),
+  organizerAudit: () => request<ApiAuditEntry[]>("/organizer/audit"),
+  verifyAuditChain: () => request<{
+    intact: boolean;
+    checkedRecords: number;
+    brokenAtAuditId: number | null;
+    reason?: string;
+  }>("/admin/audit/verify"),
+  adminStats: () => request<{
+    stats: {
+      programs: number;
+      pending_review_programs: number;
+      orders: number;
+      confirmed_orders: number;
+      users: number;
+      sold_tickets: number;
+      total_winners: number;
+      awarded_winners: number;
+      pending_winners: number;
+      revenue: string | number;
+    };
+    monthly: Array<{ name: string; orders: number; revenue: string | number }>;
+    statuses: Array<{ name: string; value: number }>;
+    roles: Array<{ role: string; count: number }>;
+    programs: Array<Record<string, unknown>>;
+  }>("/admin/stats"),
+  adminOrders: (filters?: { status?: string; programId?: string; search?: string }) => {
+    const params = new URLSearchParams();
+    if (filters?.status) params.set("status", filters.status);
+    if (filters?.programId) params.set("programId", filters.programId);
+    if (filters?.search) params.set("search", filters.search);
+    const qs = params.toString();
+    return request<ApiAdminOrder[]>(`/admin/orders${qs ? `?${qs}` : ""}`);
+  },
+  programTicketsAdmin: (programId: string) =>
+    request<ApiAdminTicket[]>(`/organizer/programs/${programId}/tickets`),
+  adminWinners: (filters?: { status?: string; programId?: string; search?: string }) => {
+    const params = new URLSearchParams();
+    if (filters?.status) params.set("status", filters.status);
+    if (filters?.programId) params.set("programId", filters.programId);
+    if (filters?.search) params.set("search", filters.search);
+    const qs = params.toString();
+    return request<Array<{
+      winner_id: number;
+      claim_status: string;
+      won_at: string;
+      contacted_at?: string | null;
+      verified_at?: string | null;
+      awarded_at?: string | null;
+      evidence_url?: string | null;
+      notes?: string | null;
+      ticket_number: string;
+      order_code: string;
+      program_id: number;
+      program_code: string;
+      program_name: string;
+      prize_name: string;
+      prize_value?: string | number;
+      winner_name: string;
+      winner_email: string;
+      winner_phone?: string | null;
+      responsible_name?: string | null;
+    }>>(`/admin/winners${qs ? `?${qs}` : ""}`);
+  },
+  verifyProgramResult: (programId: string) =>
+    request<{
+      programId: number;
+      programCode: string;
+      programName: string;
+      drawCode: string;
+      algorithmVersion: string;
+      seedCommitment: string | null;
+      revealedSeed: string | null;
+      randomness: string | null;
+      resultHash: string | null;
+      recomputedResultHash: string | null;
+      verified: boolean | null;
+      completedAt: string;
+      storedResults: Array<Record<string, unknown>>;
+      recomputedResults: Array<Record<string, unknown>> | null;
+    }>(`/programs/${programId}/verify`),
   drawProgram: (programId: string, seed: string) =>
     request<Record<string, unknown>>(`/admin/programs/${programId}/draw`, {
       method: "POST",
