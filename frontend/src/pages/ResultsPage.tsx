@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { HashChip } from "@/components/shared/HashChip";
 import { ProgramStatusBadge } from "@/components/shared/StatusBadge";
-import { formatDateTime, formatTicketNumber } from "@/lib/format";
+import { formatDateTime } from "@/lib/format";
 import { useLottery } from "@/store/lottery";
 
 const ResultsPage = () => {
@@ -22,7 +22,7 @@ const ResultsPage = () => {
         <div>
           <h1 className="text-2xl font-extrabold tracking-[-0.02em] sm:text-[30px]">Kết quả quay số</h1>
           <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
-            Mỗi kết quả đều kèm commitment, public seed và thuật toán để bất kỳ ai cũng có thể tái kiểm chứng.
+            Kết quả được công bố theo hình thức quay của từng chương trình và đối chiếu với vé đã thanh toán.
           </p>
         </div>
         <Badge variant="verified">
@@ -58,12 +58,14 @@ const ResultsPage = () => {
                         Xem kết quả
                       </Link>
                     </Button>
-                    <Button asChild size="sm" variant="verified">
-                      <Link to={`/xac-minh/${program.id}`}>
-                        <Fingerprint className="h-3.5 w-3.5" />
-                        Xác minh
-                      </Link>
-                    </Button>
+                    {program.publicSeed ? (
+                      <Button asChild size="sm" variant="verified">
+                        <Link to={`/xac-minh/${program.id}`}>
+                          <Fingerprint className="h-3.5 w-3.5" />
+                          Xác minh
+                        </Link>
+                      </Button>
+                    ) : null}
                   </>
                 ) : (
                   <Badge variant="warning">Đã khoá bán — chờ tạo kết quả</Badge>
@@ -71,37 +73,40 @@ const ResultsPage = () => {
               </div>
             </div>
 
-            {program.winners && program.winners.length > 0 ? (
+            {program.drawResults && program.drawResults.length > 0 ? (
               <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                {program.winners.slice(0, 4).map((winner) => (
+                {program.drawResults.slice(0, 4).map((result) => (
                   <div
-                    key={`${winner.termId}-${winner.number}`}
+                    key={`${result.prizeId}-${result.ticketNumber}`}
                     className="rounded-lg border border-border bg-secondary/30 px-4 py-3"
                   >
                     <p className="text-[11px] uppercase tracking-[0.1em] text-muted-foreground">
-                      {winner.termLabel}
+                      {result.prizeName}
                     </p>
                     <p className="font-mono-nums mt-1 text-2xl font-bold text-gold">
-                      {formatTicketNumber(winner.number, program.numberLength)}
+                      {result.ticketNumber}
+                    </p>
+                    <p className={`mt-1 text-xs ${result.isWinner ? "text-verified-text" : "text-amber-600"}`}>
+                      {result.isWinner ? "Có người trúng" : "Không có người trúng"}
                     </p>
                   </div>
                 ))}
               </div>
             ) : null}
 
-            <div className="mt-5 grid gap-3 lg:grid-cols-[1fr_1fr_auto]">
-              <HashChip label="Commitment" value={program.commitHash} />
-              <HashChip
-                label="Public seed"
-                value={program.publicSeed ?? "Chưa công bố"}
-                tone={program.publicSeed ? "verified" : "default"}
-              />
-              <Button asChild variant="subtle" disabled={!program.publicSeed}>
-                <Link to={program.publicSeed ? `/xac-minh/${program.id}` : "/ket-qua"}>
-                  {program.publicSeed ? "Tái kiểm chứng" : "Chờ public seed"}
-                </Link>
-              </Button>
-            </div>
+            {program.publicSeed ? (
+              <div className="mt-5 grid gap-3 lg:grid-cols-[1fr_1fr_auto]">
+                <HashChip label="Commitment" value={program.commitHash} />
+                <HashChip label="Public seed" value={program.publicSeed} tone="verified" />
+                <Button asChild variant="subtle">
+                  <Link to={`/xac-minh/${program.id}`}>Tái kiểm chứng</Link>
+                </Button>
+              </div>
+            ) : program.drawResults?.length ? (
+              <p className="mt-5 text-xs text-muted-foreground">
+                Số công bố đã được đối chiếu với danh sách vé thanh toán của chương trình.
+              </p>
+            ) : null}
           </article>
         ))}
       </div>

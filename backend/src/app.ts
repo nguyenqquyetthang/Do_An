@@ -1,7 +1,5 @@
 import cors from 'cors';
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import bcrypt from 'bcryptjs';
 import multer from 'multer';
@@ -9,10 +7,12 @@ import { z } from 'zod';
 import { pool } from './db.js';
 import * as authController from './controllers/auth.controller.js';
 import { config } from './config/env.js';
+import { isCloudinaryConfigured, uploadMediaToCloudinary } from './services/cloudinary.service.js';
 import {
   asyncRoute,
   requireAdmin,
   requireAuth,
+  requireBuyer,
   requireDrawOperator,
   requireProgramManager,
 } from './middleware/auth.js';
@@ -36,15 +36,8 @@ app.use(cors({
   },
 }));
 app.use(express.json({ limit: '1mb' }));
-const uploadDirectory = path.resolve('backend/uploads');
-fs.mkdirSync(uploadDirectory, { recursive: true });
 const mediaUpload = multer({
-  storage: multer.diskStorage({
-    destination: uploadDirectory,
-    filename: (_request, file, callback) => {
-      callback(null, `${crypto.randomUUID()}${path.extname(file.originalname).toLowerCase()}`);
-    },
-  }),
+  storage: multer.memoryStorage(),
   limits: { fileSize: 100 * 1024 * 1024 },
   fileFilter: (_request, file, callback) => {
     const allowed = file.mimetype.startsWith('image/') || file.mimetype.startsWith('video/');
@@ -55,7 +48,6 @@ const mediaUpload = multer({
     callback(null, true);
   },
 });
-app.use('/uploads', express.static(uploadDirectory));
 
 app.get('/', (_request, response) => {
   response.redirect(`${config.frontendOrigin}/dang-nhap`);
@@ -98,6 +90,12 @@ app.get('/api/health', asyncRoute(async (_request, response) => {
 }));
 
 app.post('/api/organizer/media', requireAuth, requireProgramManager, (request, response, next) => {
+  if (!isCloudinaryConfigured()) {
+    response.status(503).json({
+      error: 'Thiếu cấu hình Cloudinary. Hãy thiết lập CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY và CLOUDINARY_API_SECRET trong .env rồi khởi động lại backend.',
+    });
+    return;
+  }
   mediaUpload.single('file')(request, response, (error: unknown) => {
     if (error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE') {
       response.status(413).json({ error: 'File quá lớn. Ảnh tối đa 10MB và video tối đa 100MB.' });
@@ -109,27 +107,36 @@ app.post('/api/organizer/media', requireAuth, requireProgramManager, (request, r
     }
     next();
   });
-}, (request, response) => {
+}, asyncRoute(async (request, response) => {
   if (!request.file) {
     response.status(400).json({ error: 'Vui lòng chọn một file ảnh hoặc video.' });
     return;
   }
   const isImage = request.file.mimetype.startsWith('image/');
   if (isImage && request.file.size > 10 * 1024 * 1024) {
-    fs.unlinkSync(request.file.path);
     response.status(413).json({ error: 'Ảnh quá lớn. Kích thước tối đa là 10MB.' });
     return;
   }
-  response.status(201).json({
-    url: `/uploads/${request.file.filename}`,
-    type: isImage ? 'image' : 'video',
-  });
-});
+  try {
+    const uploaded = await uploadMediaToCloudinary(request.file);
+    response.status(201).json(uploaded);
+  } catch (error) {
+    console.error('Cloudinary media upload failed.', error);
+    response.status(502).json({ error: 'Không thể lưu tệp trên Cloudinary. Vui lòng kiểm tra cấu hình và thử lại.' });
+  }
+}));
 
 app.post('/api/auth/register', asyncRoute(authController.register));
+app.post('/api/auth/verify-email', asyncRoute(authController.verifyEmail));
+app.post('/api/auth/resend-verification', asyncRoute(authController.resendVerificationCode));
+app.post('/api/auth/recovery/request', asyncRoute(authController.requestRecoveryOtp));
+app.post('/api/auth/recovery/username', asyncRoute(authController.recoverUsername));
+app.post('/api/auth/recovery/reset-password', asyncRoute(authController.resetForgottenPassword));
 app.post('/api/auth/login', asyncRoute(authController.login));
 app.get('/api/auth/me', requireAuth, asyncRoute(authController.me));
 app.patch('/api/auth/profile', requireAuth, asyncRoute(authController.updateProfile));
+app.post('/api/auth/security-otp', requireAuth, asyncRoute(authController.requestSecurityOtp));
+app.post('/api/auth/change-username', requireAuth, asyncRoute(authController.changeUsername));
 app.post('/api/auth/change-password', requireAuth, asyncRoute(authController.changePassword));
 
 let isSyncing = false;
@@ -178,6 +185,15 @@ app.get('/api/programs', asyncRoute(async (_request, response) => {
     `SELECT p.*,
             COALESCE(SUM(CASE WHEN t.status IN ('held', 'sold') THEN 1 ELSE 0 END), 0)::int AS reserved_tickets,
             COALESCE((SELECT MAX(pr.estimated_value) FROM prizes pr WHERE pr.program_id = p.program_id), 0)::numeric AS prize_value,
+            COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                        'prize_id', pr.prize_id,
+                        'prize_name', pr.prize_name,
+                        'estimated_value', pr.estimated_value,
+                        'quantity', pr.quantity,
+                        'image_url', pr.image_url,
+                        'video_url', pr.video_url
+                      ) ORDER BY pr.prize_id)
+                      FROM prizes pr WHERE pr.program_id = p.program_id), '[]'::jsonb) AS prizes,
             (SELECT d.revealed_seed FROM draws d WHERE d.program_id = p.program_id AND d.status = 'completed' ORDER BY d.completed_at DESC LIMIT 1) AS public_seed,
             (SELECT d.seed_commitment FROM draws d WHERE d.program_id = p.program_id AND d.status = 'completed' ORDER BY d.completed_at DESC LIMIT 1) AS draw_commitment,
             (SELECT jsonb_agg(jsonb_build_object(
@@ -191,7 +207,15 @@ app.get('/api/programs', asyncRoute(async (_request, response) => {
              JOIN prizes pr ON pr.prize_id = dr.prize_id
              JOIN winners w ON w.result_id = dr.result_id
              JOIN users u ON u.user_id = w.user_id
-             WHERE d.program_id = p.program_id AND d.status = 'completed') AS winners
+             WHERE d.program_id = p.program_id AND d.status = 'completed') AS winners,
+             (SELECT jsonb_agg(jsonb_build_object(
+               'prizeId', pr.prize_id, 'prizeName', pr.prize_name,
+               'ticketNumber', dr.announced_number, 'isWinner', dr.is_winner
+             ) ORDER BY dr.result_rank)
+              FROM draws d
+              JOIN draw_results dr ON dr.draw_id = d.draw_id
+              LEFT JOIN prizes pr ON pr.prize_id = dr.prize_id
+              WHERE d.program_id = p.program_id AND d.status = 'completed') AS result_entries
      FROM lottery_programs p
      LEFT JOIN lottery_tickets t ON t.program_id = p.program_id
      WHERE p.status IN ('upcoming', 'active', 'ended', 'published', 'closed', 'completed')
@@ -218,7 +242,15 @@ app.get('/api/programs/:programId', asyncRoute(async (request, response) => {
              JOIN prizes pr2 ON pr2.prize_id = dr.prize_id
              JOIN winners w ON w.result_id = dr.result_id
              JOIN users u ON u.user_id = w.user_id
-             WHERE d.program_id = p.program_id AND d.status = 'completed') AS winners
+             WHERE d.program_id = p.program_id AND d.status = 'completed') AS winners,
+             (SELECT jsonb_agg(jsonb_build_object(
+               'prizeId', pr.prize_id, 'prizeName', pr.prize_name,
+               'ticketNumber', dr.announced_number, 'isWinner', dr.is_winner
+             ) ORDER BY dr.result_rank)
+              FROM draws d
+              JOIN draw_results dr ON dr.draw_id = d.draw_id
+              LEFT JOIN prizes pr ON pr.prize_id = dr.prize_id
+              WHERE d.program_id = p.program_id AND d.status = 'completed') AS result_entries
      FROM lottery_programs p
      LEFT JOIN prizes pr ON pr.program_id = p.program_id
      WHERE (
@@ -253,12 +285,28 @@ app.get('/api/programs/:programId/tickets', asyncRoute(async (request, response)
   response.json(result.rows);
 }));
 
-app.post('/api/programs/:programId/hold', requireAuth, asyncRoute(async (request, response) => {
+app.post('/api/programs/:programId/hold', requireAuth, requireBuyer, asyncRoute(async (request, response) => {
   const numbersSchema = z.object({ ticketNumbers: z.array(z.string().min(1).max(30)).min(1).max(10) });
   const { ticketNumbers } = numbersSchema.parse(request.body);
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    const buyer = await client.query(
+      `SELECT email_verified, phone, address, preferred_contact_method
+       FROM users WHERE user_id = $1`,
+      [request.user?.userId],
+    );
+    const buyerProfile = buyer.rows[0];
+    if (
+      !buyerProfile?.email_verified
+      || !buyerProfile.phone?.trim()
+      || !buyerProfile.address?.trim()
+      || !buyerProfile.preferred_contact_method
+    ) {
+      await client.query('ROLLBACK');
+      response.status(403).json({ error: 'Xác minh Gmail và hoàn thiện hồ sơ trước khi chọn vé.' });
+      return;
+    }
     await client.query(
       `UPDATE lottery_tickets
        SET status = 'available', held_by = NULL, held_until = NULL
@@ -291,11 +339,31 @@ app.post('/api/programs/:programId/hold', requireAuth, asyncRoute(async (request
   }
 }));
 
-app.post('/api/orders', requireAuth, asyncRoute(async (request, response) => {
+app.post('/api/orders', requireAuth, requireBuyer, asyncRoute(async (request, response) => {
   const input = z.object({ programId: z.number().int().positive(), ticketNumbers: z.array(z.string()).min(1).max(10) }).parse(request.body);
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    const buyer = await client.query(
+      `SELECT email_verified, phone, address, preferred_contact_method
+       FROM users WHERE user_id = $1`,
+      [request.user?.userId],
+    );
+    const buyerProfile = buyer.rows[0];
+    if (!buyerProfile?.email_verified) {
+      await client.query('ROLLBACK');
+      response.status(403).json({ error: 'Vui lòng xác minh Gmail trước khi mua vé.' });
+      return;
+    }
+    if (
+      !buyerProfile.phone?.trim()
+      || !buyerProfile.address?.trim()
+      || !buyerProfile.preferred_contact_method
+    ) {
+      await client.query('ROLLBACK');
+      response.status(403).json({ error: 'Hãy hoàn thiện số điện thoại, địa chỉ và phương thức liên lạc trước khi mua vé.' });
+      return;
+    }
     const tickets = await client.query(
       `SELECT ticket_id, ticket_number, price FROM lottery_tickets
        WHERE program_id = $1 AND ticket_number = ANY($2::varchar[]) AND held_by = $3
@@ -341,7 +409,7 @@ app.post('/api/orders', requireAuth, asyncRoute(async (request, response) => {
   }
 }));
 
-app.get('/api/orders/:orderId/payment-qr', requireAuth, asyncRoute(async (request, response) => {
+app.get('/api/orders/:orderId/payment-qr', requireAuth, requireBuyer, asyncRoute(async (request, response) => {
   const result = await pool.query(
     `SELECT o.*,
             COUNT(oi.ticket_id)::int AS ticket_count,
@@ -384,7 +452,7 @@ app.get('/api/orders/:orderId/payment-qr', requireAuth, asyncRoute(async (reques
   });
 }));
 
-app.post('/api/orders/:orderId/pay', requireAuth, asyncRoute(async (request, response) => {
+app.post('/api/orders/:orderId/pay', requireAuth, requireBuyer, asyncRoute(async (request, response) => {
   const idempotencyKey = (
     request.headers['idempotency-key'] ||
     request.headers['x-idempotency-key'] ||
@@ -577,7 +645,7 @@ app.post('/api/orders/:orderId/pay', requireAuth, asyncRoute(async (request, res
   }
 }));
 
-app.get('/api/me/payments', requireAuth, asyncRoute(async (request, response) => {
+app.get('/api/me/payments', requireAuth, requireBuyer, asyncRoute(async (request, response) => {
   const result = await pool.query(
     `SELECT p.*, o.order_code, pr.program_name
      FROM payments p
@@ -593,7 +661,7 @@ app.get('/api/me/payments', requireAuth, asyncRoute(async (request, response) =>
   response.json(result.rows);
 }));
 
-app.post('/api/orders/:orderId/cancel', requireAuth, asyncRoute(async (request, response) => {
+app.post('/api/orders/:orderId/cancel', requireAuth, requireBuyer, asyncRoute(async (request, response) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -624,7 +692,7 @@ app.post('/api/orders/:orderId/cancel', requireAuth, asyncRoute(async (request, 
   }
 }));
 
-app.get('/api/me/orders', requireAuth, asyncRoute(async (request, response) => {
+app.get('/api/me/orders', requireAuth, requireBuyer, asyncRoute(async (request, response) => {
   const result = await pool.query(
     `SELECT o.*, jsonb_agg(jsonb_build_object('ticketId', t.ticket_id, 'ticketNumber', t.ticket_number, 'programId', p.program_id, 'programName', p.program_name))
      AS tickets FROM orders o
@@ -637,7 +705,7 @@ app.get('/api/me/orders', requireAuth, asyncRoute(async (request, response) => {
   response.json(result.rows);
 }));
 
-app.get('/api/me/prizes', requireAuth, asyncRoute(async (request, response) => {
+app.get('/api/me/prizes', requireAuth, requireBuyer, asyncRoute(async (request, response) => {
   const result = await pool.query(
     `SELECT w.winner_id, w.claim_status, w.won_at, w.claimed_at,
             t.ticket_number, o.order_code, p.program_id, p.program_name,
@@ -659,10 +727,12 @@ app.get('/api/me/prizes', requireAuth, asyncRoute(async (request, response) => {
 app.get('/api/results', asyncRoute(async (_request, response) => {
   const result = await pool.query(
     `SELECT d.draw_id, d.draw_code, d.completed_at, d.seed_commitment, d.revealed_seed, p.program_id, p.program_name,
-            jsonb_agg(jsonb_build_object('ticketNumber', t.ticket_number, 'prizeName', pr.prize_name, 'rank', dr.result_rank)) AS results
+           jsonb_agg(jsonb_build_object(
+             'ticketNumber', dr.announced_number, 'prizeName', pr.prize_name,
+             'rank', dr.result_rank, 'isWinner', dr.is_winner
+           ) ORDER BY dr.result_rank) AS results
      FROM draws d JOIN lottery_programs p ON p.program_id = d.program_id
      JOIN draw_results dr ON dr.draw_id = d.draw_id
-     JOIN lottery_tickets t ON t.ticket_id = dr.ticket_id
      LEFT JOIN prizes pr ON pr.prize_id = dr.prize_id
      WHERE d.status = 'completed' GROUP BY d.draw_id, p.program_id ORDER BY d.completed_at DESC`,
   );
@@ -830,23 +900,238 @@ app.get('/api/operator/programs/:programId/overview', requireAuth, requireDrawOp
   });
 }));
 
-app.get('/api/operator/programs/:programId/tickets', requireAuth, requireDrawOperator, asyncRoute(async (request, response) => {
+app.get('/api/operator/programs/:programId/tickets/:ticketNumber/winner', requireAuth, requireDrawOperator, asyncRoute(async (request, response) => {
+  const ticketNumberParam = request.params.ticketNumber;
+  const requestedNumber = Array.isArray(ticketNumberParam) ? ticketNumberParam[0] : ticketNumberParam;
+  const ticketNumber = z.string().min(1).max(30).regex(/^\d+$/).parse(requestedNumber);
+  const assignment = await pool.query(
+    `SELECT p.total_tickets
+     FROM lottery_programs p
+     JOIN program_draw_operators a ON a.program_id = p.program_id
+     WHERE p.program_id = $1 AND a.operator_user_id = $2`,
+    [request.params.programId, request.user?.userId],
+  );
+  if (!assignment.rows[0]) {
+    response.status(404).json({ error: 'Không tìm thấy chương trình được phân công.' });
+    return;
+  }
+  const announcedNumber = ticketNumber.padStart(
+    String(assignment.rows[0].total_tickets).length,
+    '0',
+  );
   const result = await pool.query(
-    `SELECT t.ticket_id, t.ticket_number, t.price, o.order_code, o.user_id, u.full_name AS owner_name,
-            o.updated_at AS paid_at
+    `SELECT t.ticket_id, t.ticket_number, o.order_code,
+            u.full_name AS winner_name, u.email AS winner_email, u.phone AS winner_phone
      FROM lottery_tickets t
      JOIN order_items oi ON oi.ticket_id = t.ticket_id
      JOIN orders o ON o.order_id = oi.order_id AND o.status = 'confirmed'
      JOIN users u ON u.user_id = o.user_id
-     WHERE t.program_id = $1 AND t.status = 'sold'
+     WHERE t.program_id = $1 AND t.ticket_number = $2 AND t.status = 'sold'
+     LIMIT 1`,
+    [request.params.programId, announcedNumber],
+  );
+  if (!result.rows[0]) {
+    response.json({ ticket_number: announcedNumber, matched: false });
+    return;
+  }
+  response.json({ ...result.rows[0], matched: true });
+}));
+
+app.get('/api/operator/programs/:programId/results', requireAuth, requireDrawOperator, asyncRoute(async (request, response) => {
+  const assignment = await pool.query(
+    `SELECT 1 FROM program_draw_operators
+     WHERE program_id = $1 AND operator_user_id = $2`,
+    [request.params.programId, request.user?.userId],
+  );
+  if (!assignment.rows[0]) {
+    response.status(404).json({ error: 'Không tìm thấy chương trình được phân công.' });
+    return;
+  }
+  const result = await pool.query(
+    `SELECT dr.result_id, dr.announced_number, dr.result_rank, dr.is_winner,
+            pr.prize_id, pr.prize_name,
+            w.winner_id, w.claim_status,
+            u.full_name AS winner_name, u.email AS winner_email, u.phone AS winner_phone,
+            o.order_code
+     FROM draws d
+     JOIN draw_results dr ON dr.draw_id = d.draw_id
+     LEFT JOIN prizes pr ON pr.prize_id = dr.prize_id
+     LEFT JOIN lottery_tickets t ON t.ticket_id = dr.ticket_id
+     LEFT JOIN order_items oi ON oi.ticket_id = t.ticket_id
+     LEFT JOIN orders o ON o.order_id = oi.order_id
+     LEFT JOIN winners w ON w.result_id = dr.result_id
+     LEFT JOIN users u ON u.user_id = w.user_id
+     WHERE d.program_id = $1 AND d.status = 'completed'
        AND EXISTS (
          SELECT 1 FROM program_draw_operators a
-         WHERE a.program_id = t.program_id AND a.operator_user_id = $2
+         WHERE a.program_id = d.program_id AND a.operator_user_id = $2
        )
-     ORDER BY t.ticket_number`,
+     ORDER BY dr.result_rank`,
     [request.params.programId, request.user?.userId],
   );
   response.json(result.rows);
+}));
+
+app.post('/api/operator/programs/:programId/results', requireAuth, requireDrawOperator, asyncRoute(async (request, response) => {
+  const input = z.object({
+    entries: z.array(z.object({
+      prizeId: z.number().int().positive(),
+      announcedNumber: z.string().trim().min(1).max(30).regex(/^\d+$/, 'Số trúng thưởng chỉ được chứa chữ số.'),
+    })).min(1).max(500)
+      .refine(
+        (entries) => new Set(entries.map((entry) => entry.announcedNumber)).size === entries.length,
+        'Mỗi số trúng thưởng chỉ được nhập một lần.',
+      ),
+  }).parse(request.body);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const program = await client.query(
+      `SELECT p.program_id, p.total_tickets FROM lottery_programs p
+       WHERE p.program_id = $1
+         AND (p.status IN ('ended', 'closed')
+           OR (p.end_time IS NOT NULL AND p.end_time <= CURRENT_TIMESTAMP))
+         AND EXISTS (
+           SELECT 1 FROM program_draw_operators a
+           WHERE a.program_id = p.program_id AND a.operator_user_id = $2
+         )
+       FOR UPDATE`,
+      [request.params.programId, request.user?.userId],
+    );
+    if (!program.rows[0]) {
+      await client.query('ROLLBACK');
+      response.status(404).json({ error: 'Không tìm thấy chương trình đã kết thúc được phân công.' });
+      return;
+    }
+    const numberLength = String(program.rows[0].total_tickets).length;
+    const entries = input.entries.map((entry) => ({
+      ...entry,
+      announcedNumber: entry.announcedNumber.padStart(numberLength, '0'),
+    }));
+    if (new Set(entries.map((entry) => entry.announcedNumber)).size !== entries.length) {
+      await client.query('ROLLBACK');
+      response.status(400).json({ error: 'Mỗi số trúng thưởng chỉ được nhập cho một giải.' });
+      return;
+    }
+
+    const existing = await client.query(
+      `SELECT 1 FROM draws WHERE program_id = $1 AND status = 'completed' LIMIT 1`,
+      [request.params.programId],
+    );
+    if (existing.rowCount) {
+      await client.query('ROLLBACK');
+      response.status(409).json({ error: 'Chương trình đã có kết quả và không thể nhập lại.' });
+      return;
+    }
+
+    const pending = await client.query(
+      `SELECT 1 FROM orders o
+       JOIN order_items oi ON oi.order_id = o.order_id
+       JOIN lottery_tickets t ON t.ticket_id = oi.ticket_id
+       WHERE t.program_id = $1 AND o.status = 'pending'
+         AND (o.expires_at IS NULL OR o.expires_at > CURRENT_TIMESTAMP)
+       LIMIT 1`,
+      [request.params.programId],
+    );
+    if (pending.rowCount) {
+      await client.query('ROLLBACK');
+      response.status(409).json({ error: 'Vẫn còn đơn hàng chờ thanh toán, chưa thể chốt kết quả.' });
+      return;
+    }
+
+    const prizes = await client.query(
+      `SELECT prize_id, quantity FROM prizes WHERE program_id = $1 ORDER BY prize_id`,
+      [request.params.programId],
+    );
+    const expectedCount = prizes.rows.reduce((sum, prize) => sum + Number(prize.quantity), 0);
+    if (expectedCount !== entries.length) {
+      await client.query('ROLLBACK');
+      response.status(400).json({ error: 'Cần nhập đúng số lượng kết quả theo số lượng giải đã cấu hình.' });
+      return;
+    }
+    const prizeCounts = new Map<number, number>();
+    for (const entry of entries) {
+      prizeCounts.set(entry.prizeId, (prizeCounts.get(entry.prizeId) ?? 0) + 1);
+    }
+    if (prizes.rows.some((prize) => prizeCounts.get(Number(prize.prize_id)) !== Number(prize.quantity))
+      || [...prizeCounts.keys()].some((prizeId) => !prizes.rows.some((prize) => Number(prize.prize_id) === prizeId))) {
+      await client.query('ROLLBACK');
+      response.status(400).json({ error: 'Số kết quả nhập vào không khớp với số lượng từng giải.' });
+      return;
+    }
+
+    const announcedNumbers = entries.map((entry) => entry.announcedNumber);
+    const tickets = await client.query(
+      `SELECT t.ticket_id, t.ticket_number, o.user_id
+       FROM lottery_tickets t
+       JOIN order_items oi ON oi.ticket_id = t.ticket_id
+       JOIN orders o ON o.order_id = oi.order_id AND o.status = 'confirmed'
+       WHERE t.program_id = $1 AND t.ticket_number = ANY($2::varchar[]) AND t.status = 'sold'`,
+      [request.params.programId, announcedNumbers],
+    );
+
+    const draw = await client.query(
+      `INSERT INTO draws (program_id, executed_by, draw_code, status, algorithm_version, started_at, completed_at)
+       VALUES ($1, $2, 'BROADCAST-' || UPPER(SUBSTRING(MD5(RANDOM()::text), 1, 12)), 'completed', 'Broadcast number matching', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+       RETURNING draw_id, draw_code`,
+      [request.params.programId, request.user?.userId],
+    );
+    const ticketByNumber = new Map(tickets.rows.map((ticket) => [ticket.ticket_number, ticket]));
+    for (const [index, entry] of entries.entries()) {
+      const ticket = ticketByNumber.get(entry.announcedNumber);
+      const result = await client.query(
+        `INSERT INTO draw_results (draw_id, program_id, ticket_id, prize_id, announced_number, result_rank, is_winner, verification_data)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, jsonb_build_object('source', 'broadcast', 'enteredBy', $8::bigint))
+         RETURNING result_id`,
+        [
+          draw.rows[0].draw_id,
+          request.params.programId,
+          ticket?.ticket_id ?? null,
+          entry.prizeId,
+          entry.announcedNumber,
+          index + 1,
+          Boolean(ticket),
+          request.user?.userId,
+        ],
+      );
+      if (ticket) {
+        await client.query(
+          `INSERT INTO winners (result_id, user_id, claim_status, responsible_user_id)
+           VALUES ($1, $2, 'pending', $3)`,
+          [result.rows[0].result_id, ticket.user_id, request.user?.userId],
+        );
+      }
+    }
+    await client.query(
+      `UPDATE lottery_programs SET status = 'completed', updated_at = CURRENT_TIMESTAMP WHERE program_id = $1`,
+      [request.params.programId],
+    );
+    await client.query(
+      `INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, new_data)
+       VALUES ($1, 'WINNERS_ENTERED_MANUALLY', 'PROGRAM', $2,
+         jsonb_build_object('drawId', $3::bigint, 'winnerCount', $4::integer, 'noWinnerCount', $5::integer))`,
+      [
+        request.user?.userId,
+        request.params.programId,
+        draw.rows[0].draw_id,
+        tickets.rowCount ?? 0,
+        entries.length - (tickets.rowCount ?? 0),
+      ],
+    );
+    await client.query('COMMIT');
+    response.status(201).json({
+      draw_id: draw.rows[0].draw_id,
+      draw_code: draw.rows[0].draw_code,
+      result_count: entries.length,
+      winner_count: tickets.rowCount ?? 0,
+      no_winner_count: entries.length - (tickets.rowCount ?? 0),
+    });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
 }));
 
 app.get('/api/operator/stats', requireAuth, requireDrawOperator, asyncRoute(async (request, response) => {
@@ -938,18 +1223,18 @@ app.get('/api/operator/draws/:programId/record', requireAuth, requireDrawOperato
     `SELECT d.draw_code, d.algorithm_version, d.seed_commitment, d.revealed_seed,
             d.started_at, d.completed_at, p.program_code, p.program_name,
             jsonb_agg(jsonb_build_object(
-              'ticketNumber', t.ticket_number,
+              'ticketNumber', dr.announced_number,
               'prizeName', pr.prize_name,
               'winnerName', u.full_name,
-              'claimStatus', w.claim_status
+              'claimStatus', w.claim_status,
+              'isWinner', dr.is_winner
             ) ORDER BY dr.result_rank) AS winners
      FROM draws d
      JOIN lottery_programs p ON p.program_id = d.program_id
      JOIN draw_results dr ON dr.draw_id = d.draw_id
-     JOIN lottery_tickets t ON t.ticket_id = dr.ticket_id
-     JOIN prizes pr ON pr.prize_id = dr.prize_id
-     JOIN winners w ON w.result_id = dr.result_id
-     JOIN users u ON u.user_id = w.user_id
+     LEFT JOIN prizes pr ON pr.prize_id = dr.prize_id
+     LEFT JOIN winners w ON w.result_id = dr.result_id
+     LEFT JOIN users u ON u.user_id = w.user_id
      WHERE d.program_id = $1 AND d.status = 'completed'
        AND EXISTS (
          SELECT 1 FROM program_draw_operators a
@@ -1219,11 +1504,8 @@ app.get('/api/admin/audit', requireAuth, requireAdmin, asyncRoute(async (_reques
 
 app.post('/api/admin/programs', requireAuth, requireProgramManager, asyncRoute(async (request, response) => {
   const input = programSchema.extend({
-    prizeName: z.preprocess(
-      (value) => value === '' ? undefined : value,
-      z.string().trim().min(1).max(200).optional(),
-    ),
-    prizeValue: z.number().nonnegative().optional(),
+    prizeName: z.string().trim().min(1).max(200),
+    prizeValue: z.number().positive(),
     imageUrl: z.preprocess(
       (value) => value === '' ? undefined : value,
       z.string().max(1000).refine((value) => value.startsWith('/') || /^https?:\/\//.test(value), 'URL ảnh không hợp lệ.').optional(),
@@ -1232,6 +1514,9 @@ app.post('/api/admin/programs', requireAuth, requireProgramManager, asyncRoute(a
       (value) => value === '' ? undefined : value,
       z.string().max(1000).refine((value) => value.startsWith('/') || /^https?:\/\//.test(value), 'URL video không hợp lệ.').optional(),
     ),
+  }).refine((value) => !(value.imageUrl && value.videoUrl), {
+    path: ['imageUrl'],
+    message: 'Chỉ chọn một ảnh hoặc một video cho giải thưởng.',
   }).parse(request.body);
   const client = await pool.connect();
   try {
@@ -1248,15 +1533,18 @@ app.post('/api/admin/programs', requireAuth, requireProgramManager, asyncRoute(a
         [program.program_id, String(index).padStart(String(input.totalTickets).length, '0'), input.ticketPrice],
       );
     }
-    if (input.prizeName) {
-      await client.query(
-        `INSERT INTO prizes (program_id, prize_name, prize_type, estimated_value, image_url, video_url)
-         VALUES ($1, $2, 'main', $3, $4, $5)`,
-        [program.program_id, input.prizeName, input.prizeValue ?? 0, input.imageUrl, input.videoUrl],
-      );
-    }
+    const prizeResult = await client.query(
+      `INSERT INTO prizes (program_id, prize_name, prize_type, estimated_value, image_url, video_url)
+       VALUES ($1, $2, 'main', $3, $4, $5)
+       RETURNING *`,
+      [program.program_id, input.prizeName, input.prizeValue, input.imageUrl, input.videoUrl],
+    );
     await client.query('COMMIT');
-    response.status(201).json(program);
+    response.status(201).json({
+      ...program,
+      prize_value: input.prizeValue,
+      prizes: [prizeResult.rows[0]],
+    });
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
@@ -1276,7 +1564,7 @@ app.patch('/api/organizer/programs/:programId', requireAuth, requireProgramManag
     endTime: z.string().datetime().optional(),
     drawTime: z.string().datetime().optional(),
     prizeName: z.string().trim().min(1).max(200),
-    prizeValue: z.number().nonnegative(),
+    prizeValue: z.number().positive(),
   }).parse(request.body);
   const client = await pool.connect();
   try {
@@ -1500,10 +1788,18 @@ app.post('/api/admin/programs/:programId/draw', requireAuth, requireDrawOperator
     );
     for (let index = 0; index < tickets.rows.length; index += 1) {
       const result = await client.query(
-        `INSERT INTO draw_results (draw_id, program_id, ticket_id, prize_id, result_rank, is_winner, verification_data)
-         VALUES ($1, $2, $3, $4, $5, TRUE, jsonb_build_object('algorithm', 'MD5 ticket ordering with revealed seed', 'seed', $6::text))
+        `INSERT INTO draw_results (draw_id, program_id, ticket_id, prize_id, announced_number, result_rank, is_winner, verification_data)
+         VALUES ($1, $2, $3, $4, $5, $6, TRUE, jsonb_build_object('algorithm', 'MD5 ticket ordering with revealed seed', 'seed', $7::text))
          RETURNING result_id`,
-        [draw.rows[0].draw_id, request.params.programId, tickets.rows[index].ticket_id, prizes.rows[index].prize_id, index + 1, seed],
+        [
+          draw.rows[0].draw_id,
+          request.params.programId,
+          tickets.rows[index].ticket_id,
+          prizes.rows[index].prize_id,
+          tickets.rows[index].ticket_number,
+          index + 1,
+          seed,
+        ],
       );
       await client.query(
         `INSERT INTO winners (result_id, user_id, claim_status, responsible_user_id)

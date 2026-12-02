@@ -34,7 +34,7 @@ interface PrizeArtProps {
   showMediaLabel?: boolean;
 }
 
-/** Hình ảnh đại diện giải thưởng được dựng thuần bằng design token (không dùng ảnh ngoài). */
+/** Displays uploaded prize media when available, otherwise a category illustration. */
 export function PrizeArt({ program, size = "md", className, showMediaLabel = true }: PrizeArtProps) {
   const visual = categoryVisual[program.category] ?? categoryVisual.other;
   const Icon = visual.icon;
@@ -58,19 +58,39 @@ export function PrizeArt({ program, size = "md", className, showMediaLabel = tru
         className="absolute -bottom-16 right-0 h-40 w-40 rounded-full bg-ticket-other-bg/50 blur-3xl"
         aria-hidden
       />
-      <Icon
-        className={cn(
-          "animate-float relative z-10 drop-shadow-[0_10px_30px_hsl(224_60%_2%/0.7)]",
-          visual.tone,
-          dimension.icon,
-        )}
-        strokeWidth={1.4}
-      />
-      <span className="absolute left-3 top-3 rounded-full border border-border bg-background/70 px-2.5 py-1 font-mono-nums text-[11px] font-semibold tracking-[0.08em] text-muted-foreground backdrop-blur">
+      {program.mediaUrl ? (
+        program.mediaKind === "video" ? (
+          <video
+            src={program.mediaUrl}
+            controls
+            playsInline
+            preload="metadata"
+            aria-label={`Video giải thưởng: ${program.prizeName}`}
+            className="absolute inset-0 z-10 h-full w-full bg-black object-contain"
+          />
+        ) : (
+          <img
+            src={program.mediaUrl}
+            alt={`Giải thưởng: ${program.prizeName}`}
+            loading="lazy"
+            className="absolute inset-0 z-10 h-full w-full object-contain"
+          />
+        )
+      ) : (
+        <Icon
+          className={cn(
+            "animate-float relative z-10 drop-shadow-[0_10px_30px_hsl(224_60%_2%/0.7)]",
+            visual.tone,
+            dimension.icon,
+          )}
+          strokeWidth={1.4}
+        />
+      )}
+      <span className="absolute left-3 top-3 z-20 rounded-full border border-border bg-background/70 px-2.5 py-1 font-mono-nums text-[11px] font-semibold tracking-[0.08em] text-muted-foreground backdrop-blur">
         {program.code}
       </span>
       {showMediaLabel && program.mediaName ? (
-        <span className="absolute bottom-3 left-3 flex max-w-[70%] items-center gap-1.5 truncate rounded-full border border-border bg-background/70 px-2.5 py-1 text-[11px] text-muted-foreground backdrop-blur">
+        <span className="absolute bottom-3 left-3 z-20 flex max-w-[70%] items-center gap-1.5 truncate rounded-full border border-border bg-background/70 px-2.5 py-1 text-[11px] text-muted-foreground backdrop-blur">
           {program.mediaKind === "video" ? <Video className="h-3 w-3" /> : null}
           <span className="truncate">{program.mediaName}</span>
         </span>

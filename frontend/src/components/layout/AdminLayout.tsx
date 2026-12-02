@@ -1,9 +1,9 @@
-import { Link, NavLink, Navigate, Outlet } from "react-router-dom";
+import { Link, NavLink, Navigate, Outlet, useNavigate } from "react-router-dom";
 import {
-  ArrowLeft,
   ClipboardList,
   FileClock,
   LayoutDashboard,
+  LogOut,
   PlusCircle,
   Receipt,
   ShieldAlert,
@@ -12,7 +12,6 @@ import {
   Trophy,
   UserPlus,
   Users,
-  UserRound,
   type LucideIcon,
 } from "lucide-react";
 
@@ -41,12 +40,15 @@ const adminNav: Array<{
   { to: "/quan-tri/nhat-ky", label: "Audit log", icon: FileClock, operatorOnly: false },
   { to: "/quan-tri/tai-khoan/nha-to-chuc", label: "Tạo nhà tổ chức", icon: UserPlus, adminOnly: true },
   { to: "/quan-tri/tai-khoan", label: "Tài khoản", icon: Users, adminOnly: true },
-  { to: "/tai-khoan", label: "Hồ sơ & mật khẩu", icon: UserRound },
 ];
 
 export function AdminLayout({ children }: { children?: React.ReactNode }) {
-  const { currentUser } = useLottery();
+  const { currentUser, authReady, logout } = useLottery();
+  const navigate = useNavigate();
 
+  if (!authReady) {
+    return <div className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">Đang kiểm tra phiên đăng nhập...</div>;
+  }
   if (!currentUser) return <Navigate to="/dang-nhap?next=/quan-tri" replace />;
 
   if (currentUser.role === "USER") {
@@ -68,13 +70,17 @@ export function AdminLayout({ children }: { children?: React.ReactNode }) {
   }
 
   const displayName = currentUser.name?.trim() || currentUser.email || "Người dùng";
+  const handleLogout = () => {
+    logout();
+    navigate("/dang-nhap", { replace: true });
+  };
 
   return (
     <div className="min-h-screen bg-background">
       <div className="mx-auto flex w-full max-w-[1500px] gap-0 lg:gap-8 lg:px-8">
         <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-border bg-card/40 py-6 lg:flex">
           <div className="px-5">
-            <BrandMark />
+            <BrandMark to="/quan-tri" />
             <span className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-gold/30 bg-primary/12 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-gold">
               <ShieldAlert className="h-3 w-3" />
               Khu quản trị
@@ -100,17 +106,15 @@ export function AdminLayout({ children }: { children?: React.ReactNode }) {
               </NavLink>
             ))}
           </nav>
-          <div className="px-3">
-            <Button variant="outline" size="sm" asChild className="w-full justify-start">
-              <Link to="/">
-                <ArrowLeft className="h-3.5 w-3.5" />
-                Về trang người mua
-              </Link>
-            </Button>
-            <div className="mt-4 rounded-md border border-border bg-card px-3 py-2.5">
+          <div className="space-y-3 px-3">
+            <div className="rounded-md border border-border bg-card px-3 py-2.5">
               <p className="text-[12px] font-semibold">{displayName}</p>
               <p className="truncate text-[11px] text-muted-foreground">{currentUser.email || "Chưa có email"}</p>
             </div>
+            <Button variant="outline" size="sm" onClick={handleLogout} className="w-full justify-start">
+              <LogOut className="h-3.5 w-3.5" />
+              Đăng xuất
+            </Button>
           </div>
         </aside>
 
@@ -133,6 +137,10 @@ export function AdminLayout({ children }: { children?: React.ReactNode }) {
                 {item.label}
               </NavLink>
             ))}
+            <Button variant="ghost" size="sm" onClick={handleLogout} className="shrink-0">
+              <LogOut className="h-3.5 w-3.5" />
+              Đăng xuất
+            </Button>
           </div>
           <main className="px-4 py-8 sm:px-6 lg:px-0 lg:py-10">{children ?? <Outlet />}</main>
         </div>

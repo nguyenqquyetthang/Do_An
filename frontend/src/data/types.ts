@@ -32,6 +32,13 @@ export interface PublishedWinner {
   status: "pending" | "confirmed" | "paid";
 }
 
+export interface PublishedDrawResult {
+  prizeId: string;
+  prizeName: string;
+  ticketNumber: string;
+  isWinner: boolean;
+}
+
 export interface Program {
   id: string;
   code: string;
@@ -59,7 +66,9 @@ export interface Program {
   serverSecret: string;
   publicSeed?: string;
   winners?: PublishedWinner[];
+  drawResults?: PublishedDrawResult[];
   mediaName?: string;
+  mediaUrl?: string;
   mediaKind?: "image" | "video";
   mediaSize?: number;
 }
@@ -95,6 +104,7 @@ export interface AuditEntry {
 
 export interface DemoUser {
   id: string;
+  username?: string;
   name: string;
   email: string;
   phone?: string;
@@ -102,6 +112,8 @@ export interface DemoUser {
   province?: string;
   district?: string;
   ward?: string;
+  preferredContactMethod?: "email" | "phone" | "zalo";
+  profileComplete?: boolean;
   password: string;
   role: Role;
   balance: number;

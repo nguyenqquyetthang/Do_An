@@ -10,15 +10,40 @@ npm install
 npm run dev
 ```
 
+### Truy cập từ máy khác trong cùng mạng
+
+Khởi động cả frontend và API từ máy đang chạy ứng dụng:
+
+```bash
+npm run dev:full
+```
+
+Trên máy chủ, chạy `ipconfig` và lấy địa chỉ IPv4 của card mạng đang kết nối.
+Trên máy khác cùng Wi-Fi/mạng LAN, mở `http://<IPv4-máy-chủ>:5173` (thay
+`<IPv4-máy-chủ>` bằng địa chỉ vừa lấy). Frontend chuyển tiếp `/api` tới backend,
+nên không cần mở cổng API 3000 cho các máy khác. Nếu Windows Firewall hỏi, cho
+phép Node.js truy cập mạng **Private**; không cấu hình chuyển tiếp cổng router
+nếu chỉ cần dùng trong mạng nội bộ.
+
 ## Chạy backend và kết nối PostgreSQL
 
 1. Tạo database `lottery_distribution` trong PostgreSQL.
 2. Chạy `database/scripts/init.sql` trên database vừa tạo.
    Nếu database đã tồn tại, chạy thêm `database/migrations/002_program_review_workflow.sql`
    và `database/migrations/003_draw_operator_workflow.sql` để bổ sung trạng thái
-   duyệt chương trình, vai trò ban tổ chức quay thưởng và bảng phân công.
+   duyệt chương trình, vai trò ban tổ chức quay thưởng và bảng phân công. Chạy
+   thêm `database/migrations/006_announced_winning_numbers.sql` để hỗ trợ nhập
+   số công bố trực tiếp và lưu trường hợp không có vé trúng hợp lệ, sau đó chạy
+   `database/migrations/007_email_verification_and_profile_contact.sql` để thêm
+   xác minh OTP qua Gmail và phương thức liên lạc trong hồ sơ, rồi chạy
+   `database/migrations/008_account_security_otp.sql` để bật OTP đổi/khôi phục
+   tên tài khoản và mật khẩu.
 3. Kiểm tra file `.env` ở thư mục gốc. File này không được commit và chứa
-   `DATABASE_URL`, `JWT_SECRET`, `PORT` cùng cấu hình CORS.
+   `DATABASE_URL`, `JWT_SECRET`, `PORT`, cấu hình CORS và `SMTP_USER`,
+   `SMTP_APP_PASSWORD`. Tạo App Password trong tài khoản Google đã bật xác minh
+   2 bước; Nodemailer gửi qua Gmail SMTP `smtp.gmail.com`, không cần dịch vụ email
+   bên thứ ba hay máy chủ email riêng. Thêm `CLOUDINARY_CLOUD_NAME`,
+   `CLOUDINARY_API_KEY` và `CLOUDINARY_API_SECRET` để lưu ảnh/video lên Cloudinary.
 4. Khởi động API:
 
 ```bash
@@ -42,15 +67,18 @@ Nếu trình duyệt báo `Failed to fetch`, hãy mở
 `{"status":"ok","database":"connected"}`. Nếu không đúng, kiểm tra PostgreSQL
 đang chạy và các giá trị kết nối trong `.env` ở thư mục gốc.
 
-Organizer có thể tải ảnh sản phẩm tối đa 10MB và video tối đa 100MB khi tạo
-chương trình. File local được lưu trong `backend/uploads/` và phục vụ qua
-`/uploads/...`; thư mục này không được commit. Với môi trường production nên
-thay bằng object storage như Azure Blob Storage hoặc S3.
+Organizer có thể tải ảnh tối đa 10MB và video tối đa 100MB khi tạo chương trình.
+Backend stream tệp lên Cloudinary; URL HTTPS trả về được lưu cùng giải thưởng
+trong PostgreSQL. Credential Cloudinary chỉ được đọc từ `.env` phía backend.
 
 ### Tài khoản và phân quyền
 
 Người dùng chỉ có thể tự đăng ký tài khoản **người mua vé số (`USER`)**:
-đăng nhập, chọn số, tạo đơn hàng và thanh toán. Tài khoản **`ORGANIZER`** và
+nhập OTP được gửi tới Gmail để kích hoạt rồi mới đăng nhập, chọn số, tạo đơn hàng
+và thanh toán. Lần đăng nhập đầu tiên sẽ yêu cầu bổ sung số điện thoại, địa chỉ
+và phương thức liên lạc trước khi tạo đơn mua vé. Người dùng có thể đăng nhập
+bằng Gmail hoặc tên tài khoản; đổi tên tài khoản, đổi mật khẩu và khôi phục thông
+tin đăng nhập đều cần OTP gửi đến Gmail đã xác minh. Tài khoản **`ORGANIZER`** và
 **`ADMIN`** được cấp riêng trong database; API đăng ký công khai cũng luôn ép
 vai trò mới thành `USER`, không tin role do client gửi lên.
 
@@ -59,9 +87,19 @@ database mới có quyền quản trị toàn hệ thống. Backend luôn kiểm
 JWT nên việc ẩn route ở frontend không phải là cơ chế bảo mật duy nhất.
 
 Vai trò **`DRAW_OPERATOR`** do Admin cấp. Ban tổ chức chỉ được xem chương trình
-được phân công và thực hiện một lần quay sau khi chương trình kết thúc, không còn
-đơn hàng chờ thanh toán và có vé đã bán. Kết quả được lưu cùng người thắng và
-nhật ký audit trong một transaction; không thể quay lại chương trình đã có kết quả.
+được phân công. Sau khi chương trình kết thúc và không còn đơn chờ thanh toán,
+người điều hành nhập số được công bố trực tiếp cho từng giải. Hệ thống đối chiếu
+với vé đã thanh toán để hiện thông tin liên hệ người trúng; nếu không có vé hợp
+lệ thì ghi nhận giải không có người trúng. Kết quả và nhật ký audit được lưu
+trong một transaction, không thể nhập lại chương trình đã có kết quả.
+
+### Xác minh email người mua bằng Gmail SMTP
+
+Thêm `SMTP_USER` là địa chỉ Gmail gửi thư và `SMTP_APP_PASSWORD` là App Password
+16 ký tự vào `.env` (không dùng mật khẩu Gmail thông thường). Người mua đăng ký,
+nhập OTP 6 chữ số trong email trong vòng 10 phút để kích hoạt tài khoản. Có thể
+yêu cầu gửi lại OTP sau 60 giây; mã hết hạn và bị giới hạn tối đa 5 lần nhập sai.
+Tài khoản chưa xác minh và hồ sơ chưa hoàn thiện đều bị backend chặn tạo đơn mua vé.
 
 ### Cấp quyền Admin bằng database
 
@@ -90,11 +128,14 @@ bằng đúng email và mật khẩu đã đăng ký. Vì bảng `users` chỉ c
 `role_id`, mỗi tài khoản chỉ có một vai trò duy nhất: `USER`, `ORGANIZER`,
 `ADMIN` hoặc `AUDITOR`, không thể dùng song song nhiều chức năng.
 
-Sau khi đăng nhập, backend đọc role từ database và tự chuyển:
+Sau khi đăng nhập, frontend chuyển theo role đã được backend xác thực:
 
-- `ADMIN` → `/admin`
-- `ORGANIZER` → `/admin/programs`
-- `USER` → trang dành cho người mua vé
+- `ADMIN`, `ORGANIZER`, `DRAW_OPERATOR` → `/quan-tri`
+- `USER` → khu vực người mua vé
+
+Các trang trong khu vực người mua chỉ dành cho `USER`. Tài khoản quản trị, nhà
+tổ chức và ban trao thưởng truy cập khu quản trị; nếu mở đường dẫn người mua,
+hệ thống sẽ chuyển về `/quan-tri`.
 
 Build production:
 
@@ -206,7 +247,7 @@ Tổng số số
 Số đã bán/đặt
 Thời gian mở
 Thời gian đóng
-Cơ cấu giải thưởng
+Giải thưởng duy nhất: tên, hình ảnh/video và giá trị
 Thể lệ
 Cách quay số
 Trạng thái chương trình
@@ -401,7 +442,7 @@ NGƯỜI TRÚNG THƯỞNG
 
 Chương trình #001
 
-Giải đặc biệt
+Giải thưởng duy nhất
 Số: 05821
 Người trúng: Nguyễn V*** T***
 Trạng thái: Đã xác nhận
@@ -511,9 +552,7 @@ ____________
 
 Kết quả:
 
-Giải đặc biệt: 05821
-Giải nhất:     01235
-Giải nhì:      00125
+Giải thưởng duy nhất: 05821
 
              [ CÔNG BỐ ]
 

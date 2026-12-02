@@ -6,9 +6,7 @@ import {
   Film,
   Image as ImageIcon,
   KeyRound,
-  Plus,
   Save,
-  Trash2,
   UploadCloud,
   Wallet,
 } from "lucide-react";
@@ -25,7 +23,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
 import { HashChip } from "@/components/shared/HashChip";
 import { SectionHeading } from "@/components/shared/SectionHeading";
@@ -33,7 +30,7 @@ import { buildCommitment } from "@/lib/draw";
 import { formatNumber, formatPoints } from "@/lib/format";
 import { useLottery } from "@/store/lottery";
 import { api } from "@/lib/api";
-import type { PrizeCategory, PrizeTerm } from "@/data/types";
+import type { PrizeCategory } from "@/data/types";
 
 const IMAGE_LIMIT = 10 * 1024 * 1024;
 const VIDEO_LIMIT = 100 * 1024 * 1024;
@@ -71,18 +68,15 @@ const AdminProgramCreatePage = () => {
   const [category, setCategory] = useState<PrizeCategory>("tech");
   const [ticketPrice, setTicketPrice] = useState("1000");
   const [totalNumbers, setTotalNumbers] = useState("5000");
+  const [prizeValue, setPrizeValue] = useState("10000000");
   const [startAt, setStartAt] = useState(toLocalInput(Date.now() + 60 * 60 * 1000));
   const [endAt, setEndAt] = useState(toLocalInput(Date.now() + 7 * 24 * 60 * 60 * 1000));
-  const [terms, setTerms] = useState<PrizeTerm[]>([
-    { id: "dac-biet", label: "Giải đặc biệt", quantity: 1, value: 10_000_000 },
-    { id: "nhi", label: "Giải nhì", quantity: 3, value: 1_500_000 },
-  ]);
   const [secret, setSecret] = useState(randomSecret);
   const [media, setMedia] = useState<{ name: string; kind: "image" | "video"; size: number; url: string } | null>(null);
 
   const nextCode = useMemo(() => `#${String(programs.length + 1).padStart(3, "0")}`, [programs.length]);
   const commitHash = buildCommitment("new", secret);
-  const totalPrizeValue = terms.reduce((sum, term) => sum + term.value * term.quantity, 0);
+  const prizeValueNumber = Number.parseInt(prizeValue, 10) || 0;
   const totalNumbersValue = Number.parseInt(totalNumbers, 10) || 0;
   const priceValue = Number.parseInt(ticketPrice, 10) || 0;
   const grossRevenue = totalNumbersValue * priceValue;
@@ -91,18 +85,16 @@ const AdminProgramCreatePage = () => {
     const list: string[] = [];
     if (name.trim().length < 5) list.push("Tên chương trình cần tối thiểu 5 ký tự.");
     if (prizeName.trim().length < 3) list.push("Tên giải thưởng cần tối thiểu 3 ký tự.");
+    if (prizeValueNumber <= 0) list.push("Giá trị giải thưởng phải lớn hơn 0.");
     if (priceValue <= 0) list.push("Giá mỗi số phải lớn hơn 0.");
     if (totalNumbersValue < 100) list.push("Tổng số vé tối thiểu là 100.");
     if (totalNumbersValue > 100_000) list.push("Tổng số vé tối đa là 100.000.");
     if (totalNumbersValue % 10 !== 0) list.push("Tổng số vé nên là bội số của 10 để chia dải số đẹp.");
     if (new Date(endAt).getTime() <= new Date(startAt).getTime())
       list.push("Thời gian khoá bán phải sau thời gian mở bán.");
-    if (terms.length === 0) list.push("Cần ít nhất một giải thưởng.");
-    if (terms.some((term) => term.quantity < 1 || term.value <= 0 || term.label.trim() === ""))
-      list.push("Mỗi giải cần có tên, số lượng ≥ 1 và giá trị > 0.");
     if (secret.length < 16) list.push("Chuỗi bí mật cần tối thiểu 16 ký tự.");
     return list;
-  }, [name, prizeName, priceValue, totalNumbersValue, endAt, startAt, terms, secret]);
+  }, [name, prizeName, prizeValueNumber, priceValue, totalNumbersValue, endAt, startAt, secret]);
 
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
@@ -143,7 +135,7 @@ const AdminProgramCreatePage = () => {
       startAt: new Date(startAt).toISOString(),
       endAt: new Date(endAt).toISOString(),
       category,
-      prizeTerms: terms,
+      prizeValue: prizeValueNumber,
       secret,
       mediaName: media?.name,
       mediaKind: media?.kind,
@@ -294,92 +286,30 @@ const AdminProgramCreatePage = () => {
           </div>
 
           <div className="rounded-xl border border-border bg-card p-6 shadow-e1">
-            <div className="flex items-center justify-between">
-              <h2 className="text-[15px] font-semibold">Cơ cấu giải thưởng</h2>
-              <Button
-                variant="subtle"
-                size="sm"
-                onClick={() =>
-                  setTerms((prev) => [
-                    ...prev,
-                    { id: `giai-${prev.length + 1}`, label: `Giải ${prev.length + 1}`, quantity: 1, value: 500_000 },
-                  ])
-                }
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Thêm giải
-              </Button>
-            </div>
-
-            <div className="mt-5 space-y-3">
-              {terms.map((term, index) => (
-                <div key={term.id} className="grid gap-3 sm:grid-cols-[1.4fr_1fr_1.2fr_auto]">
-                  <Input
-                    value={term.label}
-                    onChange={(event) =>
-                      setTerms((prev) =>
-                        prev.map((item, itemIndex) =>
-                          itemIndex === index ? { ...item, label: event.target.value } : item,
-                        ),
-                      )
-                    }
-                    placeholder="Tên giải"
-                  />
-                  <Input
-                    inputMode="numeric"
-                    value={String(term.quantity)}
-                    onChange={(event) =>
-                      setTerms((prev) =>
-                        prev.map((item, itemIndex) =>
-                          itemIndex === index
-                            ? { ...item, quantity: Number(event.target.value.replace(/\D/g, "").slice(0, 4)) || 0 }
-                            : item,
-                        ),
-                      )
-                    }
-                    className="font-mono-nums"
-                    placeholder="Số lượng"
-                  />
-                  <Input
-                    inputMode="numeric"
-                    value={String(term.value)}
-                    onChange={(event) =>
-                      setTerms((prev) =>
-                        prev.map((item, itemIndex) =>
-                          itemIndex === index
-                            ? { ...item, value: Number(event.target.value.replace(/\D/g, "").slice(0, 9)) || 0 }
-                            : item,
-                        ),
-                      )
-                    }
-                    className="font-mono-nums"
-                    placeholder="Giá trị (điểm)"
-                  />
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label="Xoá giải"
-                    onClick={() => setTerms((prev) => prev.filter((_, itemIndex) => itemIndex !== index))}
-                    disabled={terms.length === 1}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
-                </div>
-              ))}
-            </div>
-
-            <Separator className="my-5" />
-            <div className="flex items-center justify-between text-[13px]">
-              <span className="text-muted-foreground">Tổng giá trị giải thưởng</span>
-              <span className="font-mono-nums font-bold text-gold">{formatPoints(totalPrizeValue)}</span>
+            <h2 className="text-[15px] font-semibold">Giải thưởng duy nhất</h2>
+            <p className="mt-1 text-[12px] text-muted-foreground">
+              Mỗi chương trình chỉ có một giải thưởng chính.
+            </p>
+            <div className="mt-5">
+              <Label htmlFor="prize-value" className="mb-2 block text-[13px] text-muted-foreground">
+                Giá trị giải thưởng (điểm)
+              </Label>
+              <Input
+                id="prize-value"
+                inputMode="numeric"
+                value={prizeValue}
+                onChange={(event) => setPrizeValue(event.target.value.replace(/\D/g, "").slice(0, 12))}
+                className="font-mono-nums"
+                placeholder="10000000"
+                required
+              />
             </div>
           </div>
 
           <div className="rounded-xl border border-border bg-card p-6 shadow-e1">
             <h2 className="text-[15px] font-semibold">Tư liệu giải thưởng</h2>
             <p className="mt-1 text-[12px] text-muted-foreground">
-              Ảnh tối đa 10MB, video tối đa 100MB. Tệp được kiểm tra dung lượng trước khi tải lên và
-              hiển thị tên; production nên lưu trên object storage.
+              Ảnh tối đa 10MB, video tối đa 100MB. Tệp được tải lên Cloudinary để lưu trữ và hiển thị.
             </p>
 
             <label
@@ -441,7 +371,7 @@ const AdminProgramCreatePage = () => {
               </div>
               <div className="flex items-center justify-between">
                 <dt className="text-muted-foreground">Giá trị giải thưởng</dt>
-                <dd className="font-mono-nums text-gold">{formatPoints(totalPrizeValue)}</dd>
+                <dd className="font-mono-nums text-gold">{formatPoints(prizeValueNumber)}</dd>
               </div>
               <div className="flex items-center justify-between border-t border-border pt-3">
                 <dt className="flex items-center gap-2 text-muted-foreground">

@@ -1,4 +1,4 @@
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "http://localhost:3000/api").replace(/\/$/, "");
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/$/, "");
 
 export type ApiAuthUser = {
   userId: number | string;
@@ -10,6 +10,8 @@ export type ApiAuthUser = {
   province?: string | null;
   district?: string | null;
   ward?: string | null;
+  preferredContactMethod?: "email" | "phone" | "zalo" | null;
+  profileComplete?: boolean;
   role: string;
   balance?: number | string;
 };
@@ -172,10 +174,45 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ email, password }),
     }),
+  verifyEmail: (email: string, otp: string) =>
+    request<{ message: string }>("/auth/verify-email", {
+      method: "POST",
+      body: JSON.stringify({ email, otp }),
+    }),
+  resendVerificationCode: (email: string) =>
+    request<{ message: string }>("/auth/resend-verification", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }),
   me: () => request<{ user: ApiAuthUser }>("/auth/me"),
-  changePassword: (input: { currentPassword: string; newPassword: string; confirmPassword: string }) =>
+  changePassword: (input: { otp: string; newPassword: string; confirmPassword: string }) =>
     request<{ message: string }>("/auth/change-password", { method: "POST", body: JSON.stringify(input) }),
-  updateProfile: (input: { fullName: string; email: string; phone?: string; address?: string; province?: string; district?: string; ward?: string }) =>
+  requestSecurityOtp: (purpose: "change_username" | "change_password") =>
+    request<{ message: string; email: string }>("/auth/security-otp", {
+      method: "POST",
+      body: JSON.stringify({ purpose }),
+    }),
+  changeUsername: (input: { username: string; otp: string }) =>
+    request<{ message: string; username: string }>("/auth/change-username", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  requestRecoveryOtp: (email: string, purpose: "recover_username" | "reset_password") =>
+    request<{ message: string }>("/auth/recovery/request", {
+      method: "POST",
+      body: JSON.stringify({ email, purpose }),
+    }),
+  recoverUsername: (email: string, otp: string) =>
+    request<{ username: string }>("/auth/recovery/username", {
+      method: "POST",
+      body: JSON.stringify({ email, otp }),
+    }),
+  resetForgottenPassword: (input: { email: string; otp: string; newPassword: string; confirmPassword: string }) =>
+    request<{ message: string }>("/auth/recovery/reset-password", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  updateProfile: (input: { fullName: string; phone?: string; address?: string; province?: string; district?: string; ward?: string; preferredContactMethod?: "email" | "phone" | "zalo" }) =>
     request<{ user: ApiAuthUser }>("/auth/profile", {
       method: "PATCH",
       body: JSON.stringify(input),
@@ -229,8 +266,8 @@ export const api = {
     request<{ order: ApiOrder }>(`/orders/${orderId}/cancel`, { method: "POST" }),
   myOrders: () => request<ApiOrder[]>("/me/orders"),
   myPrizes: () => request<ApiPrizeWin[]>("/me/prizes"),
-  register: (input: { name: string; username: string; email: string; password: string; confirmPassword: string }) =>
-    request<{ user: ApiAuthUser }>("/auth/register", {
+  register: (input: { fullName: string; username: string; email: string; password: string; confirmPassword: string }) =>
+    request<{ message: string; email: string }>("/auth/register", {
       method: "POST",
       body: JSON.stringify(input),
     }),
@@ -271,14 +308,34 @@ export const api = {
     already_drawn: boolean;
     checks: { ended: boolean; noPendingOrders: boolean; hasEligibleTickets: boolean; hasPrizes: boolean; notDrawn: boolean };
   }>(`/operator/programs/${programId}/overview`),
-  operatorProgramTickets: (programId: string) => request<Array<{
-    ticket_id: number;
-    ticket_number: string;
-    price: string | number;
-    order_code: string;
-    owner_name: string;
-    paid_at: string;
-  }>>(`/operator/programs/${programId}/tickets`),
+  resolveOperatorNumber: (programId: string, ticketNumber: string) =>
+    request<{
+      ticket_number: string;
+      matched: boolean;
+      winner_name?: string;
+      winner_email?: string;
+      winner_phone?: string | null;
+      order_code?: string;
+    }>(`/operator/programs/${programId}/tickets/${encodeURIComponent(ticketNumber)}/winner`),
+  operatorProgramResults: (programId: string) => request<Array<{
+    result_id: number;
+    announced_number: string;
+    result_rank: number;
+    is_winner: boolean;
+    prize_id?: number | null;
+    prize_name?: string | null;
+    winner_id?: number | null;
+    claim_status?: string | null;
+    winner_name?: string | null;
+    winner_email?: string | null;
+    winner_phone?: string | null;
+    order_code?: string | null;
+  }>>(`/operator/programs/${programId}/results`),
+  submitOperatorResults: (programId: string, entries: Array<{ prizeId: number; announcedNumber: string }>) =>
+    request<{ draw_id: number; draw_code: string; result_count: number; winner_count: number; no_winner_count: number }>(`/operator/programs/${programId}/results`, {
+      method: "POST",
+      body: JSON.stringify({ entries }),
+    }),
   operatorStats: () => request<{
     assigned: number;
     drawn: number;

@@ -36,6 +36,10 @@ The reusable connection pool is available at
 `backend/src/db.ts`. It exports `pool`, `checkDatabaseConnection()`, and
 `closeDatabaseConnection()`.
 
+Organizer media uploads use Cloudinary. Set `CLOUDINARY_CLOUD_NAME`,
+`CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` in the root `.env`; uploads
+return a Cloudinary HTTPS URL that is saved on the prize record.
+
 ## API
 
 Start the development API:
@@ -55,7 +59,15 @@ Available endpoints:
 
 - `GET /api/health`
 - `POST /api/auth/register` (mọi tài khoản đăng ký công khai đều là `USER`)
+- `POST /api/auth/verify-email`
+- `POST /api/auth/resend-verification`
+- `POST /api/auth/recovery/request`
+- `POST /api/auth/recovery/username`
+- `POST /api/auth/recovery/reset-password`
 - `POST /api/auth/login`
+- `POST /api/auth/security-otp` (đăng nhập; yêu cầu OTP đổi tên tài khoản/mật khẩu)
+- `POST /api/auth/change-username` (đăng nhập; yêu cầu OTP)
+- `POST /api/auth/change-password` (đăng nhập; yêu cầu OTP)
 - `GET /api/programs`
 - `GET /api/programs/:programId`
 - `GET /api/programs/:programId/tickets`

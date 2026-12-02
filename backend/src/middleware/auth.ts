@@ -28,6 +28,14 @@ export function requireAuth(request: AuthenticatedRequest, response: Response, n
   }
 }
 
+export function requireBuyer(request: AuthenticatedRequest, response: Response, next: NextFunction) {
+  if (request.user?.role !== 'USER') {
+    response.status(403).json({ error: 'Chức năng này chỉ dành cho tài khoản người mua.' });
+    return;
+  }
+  next();
+}
+
 export function requireAdmin(request: AuthenticatedRequest, response: Response, next: NextFunction) {
   if (request.user?.role !== 'ADMIN') {
     response.status(403).json({ error: 'Bạn không có quyền quản trị.' });

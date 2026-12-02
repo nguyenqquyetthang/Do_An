@@ -2,13 +2,16 @@ import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   CheckCircle2,
+  ClipboardCheck,
   Dice5,
+  FileCheck2,
   Fingerprint,
   Lock,
   Radio,
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  Users,
   Wand2,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -47,9 +50,257 @@ const randomSeed = () => {
   return `LD-${new Date().getFullYear()}-${hex.slice(0, 4).toUpperCase()}-${hex.slice(4, 12)}`;
 };
 
-const AdminDrawConsolePage = () => {
+type OperatorProgramResult = Awaited<ReturnType<typeof api.operatorProgramResults>>[number];
+type OperatorNumberResolution = Awaited<ReturnType<typeof api.resolveOperatorNumber>>;
+
+const OperatorResultEntry = () => {
   const [searchParams] = useSearchParams();
-  const { programs, ledgers, previewDraw, publishResults, getProgram, currentUser } = useLottery();
+  const [programs, setPrograms] = useState<Awaited<ReturnType<typeof api.operatorPrograms>>>([]);
+  const [programId, setProgramId] = useState(searchParams.get("program") ?? "");
+  const [overview, setOverview] = useState<Awaited<ReturnType<typeof api.operatorProgramOverview>> | null>(null);
+  const [savedResults, setSavedResults] = useState<OperatorProgramResult[]>([]);
+  const [announcedNumbers, setAnnouncedNumbers] = useState<Record<string, string>>({});
+  const [resolvedNumbers, setResolvedNumbers] = useState<Record<string, OperatorNumberResolution>>({});
+  const [loading, setLoading] = useState(true);
+  const [loadingProgram, setLoadingProgram] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    void api.operatorPrograms()
+      .then((nextPrograms) => {
+        setPrograms(nextPrograms);
+        const requestedProgram = searchParams.get("program");
+        setProgramId(
+          requestedProgram && nextPrograms.some((program) => String(program.program_id) === requestedProgram)
+            ? requestedProgram
+            : String(nextPrograms[0]?.program_id ?? ""),
+        );
+      })
+      .catch((error) => toast.error(error instanceof Error ? error.message : "Không thể tải chương trình được phân công."))
+      .finally(() => setLoading(false));
+  }, [searchParams]);
+
+  useEffect(() => {
+    if (!programId) {
+      setOverview(null);
+      setSavedResults([]);
+      return;
+    }
+    let active = true;
+    setLoadingProgram(true);
+    setOverview(null);
+    setSavedResults([]);
+    setAnnouncedNumbers({});
+    setResolvedNumbers({});
+    void api.operatorProgramOverview(programId)
+      .then(async (nextOverview) => {
+        const nextResults = nextOverview.checks.notDrawn ? [] : await api.operatorProgramResults(programId);
+        if (!active) return;
+        setOverview(nextOverview);
+        setSavedResults(nextResults);
+      })
+      .catch((error) => toast.error(error instanceof Error ? error.message : "Không thể tải thông tin chương trình."))
+      .finally(() => {
+        if (active) setLoadingProgram(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [programId]);
+
+  const slots = (overview?.prizes ?? []).flatMap((prize) =>
+    Array.from({ length: prize.quantity }, (_, index) => ({
+      key: `${prize.prizeId}-${index}`,
+      prizeId: prize.prizeId,
+      prizeName: prize.name,
+      index: index + 1,
+    })),
+  );
+  const checksPassed = Boolean(
+    overview?.checks.ended
+    && overview.checks.noPendingOrders
+    && overview.checks.hasPrizes
+    && overview.checks.notDrawn,
+  );
+  const allNumbersResolved = slots.length > 0 && slots.every((slot) => {
+    const number = announcedNumbers[slot.key]?.trim();
+    return Boolean(number && resolvedNumbers[slot.key]?.ticket_number === number);
+  });
+
+  const resolveNumber = async (slotKey: string) => {
+    const rawNumber = announcedNumbers[slotKey]?.trim();
+    if (!rawNumber) return;
+    const number = rawNumber.padStart(String(overview?.total_tickets ?? 0).length, "0");
+    if (number !== rawNumber) {
+      setAnnouncedNumbers((current) => ({ ...current, [slotKey]: number }));
+    }
+    const duplicate = Object.entries(announcedNumbers).some(
+      ([key, value]) => key !== slotKey
+        && value.trim().padStart(String(overview?.total_tickets ?? 0).length, "0") === number,
+    );
+    if (duplicate) {
+      toast.error("Mỗi số trúng chỉ được nhập cho một giải.");
+      return;
+    }
+    try {
+      const resolution = await api.resolveOperatorNumber(programId, number);
+      setResolvedNumbers((current) => ({ ...current, [slotKey]: resolution }));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Không thể tra cứu số trúng thưởng.");
+    }
+  };
+
+  const submitResults = async () => {
+    if (!overview || !allNumbersResolved || !checksPassed) return;
+    setSaving(true);
+    try {
+      const entries = slots.map((slot) => ({
+        prizeId: slot.prizeId,
+        announcedNumber: announcedNumbers[slot.key].trim(),
+      }));
+      const result = await api.submitOperatorResults(programId, entries);
+      const [nextOverview, nextResults] = await Promise.all([
+        api.operatorProgramOverview(programId),
+        api.operatorProgramResults(programId),
+      ]);
+      setOverview(nextOverview);
+      setSavedResults(nextResults);
+      toast.success(`Đã lưu kết quả: ${result.winner_count} người trúng, ${result.no_winner_count} số không có vé hợp lệ.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Không thể lưu kết quả trúng thưởng.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <SectionHeading
+        eyebrow="Điều hành kết quả"
+        title="Nhập số trúng công bố trực tiếp"
+        description="Nhập số được công bố trên sóng cho từng giải. Hệ thống sẽ dò vé đã thanh toán và hiện thông tin người trúng, hoặc báo không có người trúng."
+      />
+
+      <section className="rounded-xl border border-border bg-card p-5 shadow-e1">
+        <Label htmlFor="operator-program" className="mb-2 block text-[13px] text-muted-foreground">Chương trình được phân công</Label>
+        {loading ? <p className="text-sm text-muted-foreground">Đang tải chương trình...</p> : programs.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Bạn chưa được phân công chương trình nào.</p>
+        ) : (
+          <Select value={programId} onValueChange={setProgramId}>
+            <SelectTrigger id="operator-program" className="max-w-2xl border-input bg-secondary/40">
+              <SelectValue placeholder="Chọn chương trình" />
+            </SelectTrigger>
+            <SelectContent>
+              {programs.map((program) => (
+                <SelectItem key={program.program_id} value={String(program.program_id)}>
+                  {program.program_code} · {program.program_name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+      </section>
+
+      {loadingProgram ? <p className="p-8 text-center text-sm text-muted-foreground">Đang tải thông tin chương trình...</p> : overview ? (
+        <>
+          <section className="space-y-5 rounded-xl border border-border bg-card p-5 shadow-e1">
+            <div>
+              <h2 className="font-semibold">{overview.program_name}</h2>
+              <p className="mt-1 text-xs text-muted-foreground">{overview.program_code} · Trạng thái: {overview.status}</p>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+              <div className="rounded-md bg-secondary/50 p-3 text-sm"><p className="text-xs text-muted-foreground">Vé đã thanh toán hợp lệ</p><p className="mt-1 font-semibold">{overview.eligible_ticket_count}</p></div>
+              <div className="rounded-md bg-secondary/50 p-3 text-sm"><p className="text-xs text-muted-foreground">Đơn chờ thanh toán</p><p className="mt-1 font-semibold">{overview.pending_order_count}</p></div>
+              <div className="rounded-md bg-secondary/50 p-3 text-sm"><p className="text-xs text-muted-foreground">Số kết quả cần nhập</p><p className="mt-1 font-semibold">{slots.length}</p></div>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {([
+                ["Chương trình đã kết thúc", overview.checks.ended],
+                ["Không còn đơn chờ thanh toán", overview.checks.noPendingOrders],
+                ["Có vé đã thanh toán hợp lệ", overview.checks.hasEligibleTickets],
+                ["Đã cấu hình giải thưởng", overview.checks.hasPrizes],
+                ["Chưa nhập kết quả", overview.checks.notDrawn],
+              ] as const).map(([label, passed]) => (
+                <div key={label} className={`flex items-center gap-2 rounded-md border px-3 py-2 text-sm ${passed ? "border-emerald-500/30 text-emerald-600" : "border-amber-500/30 text-amber-600"}`}>
+                  <FileCheck2 className="h-4 w-4" />{label}: {passed ? "Đạt" : label === "Có vé đã thanh toán hợp lệ" ? "Không có vé — vẫn có thể lưu kết quả không người trúng" : "Chưa đạt"}
+                </div>
+              ))}
+            </div>
+            {overview.checks.notDrawn && slots.length > 0 ? (
+              <div className="space-y-4">
+                <div className="flex items-center gap-2 text-sm font-medium"><Users className="h-4 w-4" />Nhập số được công bố trên sóng theo từng giải</div>
+                {slots.map((slot) => (
+                  <div key={slot.key} className="grid gap-2 sm:grid-cols-[minmax(180px,0.8fr)_minmax(240px,1.2fr)] sm:items-center">
+                    <Label htmlFor={`winner-${slot.key}`}>{slot.prizeName}{slots.filter((item) => item.prizeId === slot.prizeId).length > 1 ? ` · Lượt ${slot.index}` : ""}</Label>
+                    <div className="space-y-2">
+                      <Input
+                        id={`winner-${slot.key}`}
+                        value={announcedNumbers[slot.key] ?? ""}
+                        inputMode="numeric"
+                        placeholder="Nhập số được công bố"
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          setAnnouncedNumbers((current) => ({ ...current, [slot.key]: value }));
+                          setResolvedNumbers((current) => {
+                            const next = { ...current };
+                            delete next[slot.key];
+                            return next;
+                          });
+                        }}
+                        onBlur={() => void resolveNumber(slot.key)}
+                      />
+                      {resolvedNumbers[slot.key] && resolvedNumbers[slot.key].ticket_number === announcedNumbers[slot.key]?.trim() ? (
+                        resolvedNumbers[slot.key].matched ? (
+                          <div className="rounded-md border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-xs">
+                            <p className="font-semibold text-emerald-600">Đã tìm thấy người trúng: {resolvedNumbers[slot.key].winner_name}</p>
+                            <p className="mt-1 text-muted-foreground">Email: {resolvedNumbers[slot.key].winner_email || "Chưa có"} · Điện thoại: {resolvedNumbers[slot.key].winner_phone || "Chưa có"} · Đơn: {resolvedNumbers[slot.key].order_code}</p>
+                          </div>
+                        ) : (
+                          <p className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-600">Không có vé đã thanh toán mang số này — kết quả sẽ được lưu là không có người trúng.</p>
+                        )
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+                <Button onClick={() => void submitResults()} disabled={!checksPassed || !allNumbersResolved || saving}>
+                  <ClipboardCheck className="h-4 w-4" />{saving ? "Đang lưu..." : "Xác nhận và lưu kết quả"}
+                </Button>
+              </div>
+            ) : null}
+          </section>
+
+          {!overview.checks.notDrawn ? (
+            <section className="rounded-xl border border-border bg-card shadow-e1">
+              <div className="border-b border-border p-5">
+                <h2 className="font-semibold">Kết quả đã lưu</h2>
+                <p className="mt-1 text-xs text-muted-foreground">Kết quả đã được khóa, không thể nhập lại.</p>
+              </div>
+              <div className="divide-y divide-border">
+                {savedResults.length === 0 ? <p className="p-6 text-sm text-muted-foreground">Chưa có kết quả được lưu.</p> : savedResults.map((result) => (
+                  <div key={result.result_id} className="flex flex-wrap items-center justify-between gap-3 p-4">
+                    <div>
+                      <p className="font-medium">{result.prize_name ?? "Giải thưởng"} · số trúng {result.announced_number}</p>
+                      {result.is_winner ? (
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {result.winner_name} · Email: {result.winner_email || "Chưa có"} · Điện thoại: {result.winner_phone || "Chưa có"} · Đơn: {result.order_code || "—"}
+                        </p>
+                      ) : <p className="mt-1 text-xs text-amber-600">Không có người sở hữu vé đã thanh toán mang số này.</p>}
+                    </div>
+                    {result.is_winner ? <Badge variant="soft">{result.claim_status}</Badge> : <Badge variant="warning">Không có người trúng</Badge>}
+                  </div>
+                ))}
+              </div>
+            </section>
+          ) : null}
+        </>
+      ) : null}
+    </div>
+  );
+};
+
+const AutomatedDrawConsolePage = () => {
+  const [searchParams] = useSearchParams();
+  const { programs, ledgers, previewDraw, publishResults, getProgram } = useLottery();
 
   const drawablePrograms = programs.filter(
     (program) => program.status === "closed" || program.status === "published",
@@ -86,17 +337,6 @@ const AdminDrawConsolePage = () => {
 
   const confirmPublish = async () => {
     if (!program) return;
-    if (currentUser?.role === "DRAW_OPERATOR") {
-      try {
-        await api.drawProgram(program.id, seed.trim());
-        setConfirmOpen(false);
-        toast.success(`Đã lưu và khóa kết quả quay thưởng cho ${program.code}.`);
-        window.location.reload();
-      } catch (error) {
-        toast.error(error instanceof Error ? error.message : "Không thể thực hiện quay thưởng.");
-      }
-      return;
-    }
     const published = publishResults(program.id, seed.trim());
     setConfirmOpen(false);
     if (published) {
@@ -325,6 +565,13 @@ const AdminDrawConsolePage = () => {
       </Dialog>
     </div>
   );
+};
+
+const AdminDrawConsolePage = () => {
+  const { currentUser } = useLottery();
+  return currentUser?.role === "DRAW_OPERATOR"
+    ? <OperatorResultEntry />
+    : <AutomatedDrawConsolePage />;
 };
 
 export default AdminDrawConsolePage;

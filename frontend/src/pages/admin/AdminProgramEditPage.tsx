@@ -83,7 +83,7 @@ const AdminProgramEditPage = () => {
       <div><Label>Thời gian kết thúc</Label><Input className="mt-2" type="datetime-local" value={end} onChange={(e) => setEnd(e.target.value)} required /></div>
       <div><Label>Thời gian quay</Label><Input className="mt-2" type="datetime-local" value={draw} onChange={(e) => setDraw(e.target.value)} required /></div>
       <div><Label>Tên giải thưởng</Label><Input className="mt-2" value={prizeName} onChange={(e) => setPrizeName(e.target.value)} required /></div>
-      <div><Label>Giá trị giải thưởng</Label><Input className="mt-2" type="number" min="0" value={prizeValue} onChange={(e) => setPrizeValue(e.target.value)} required /></div>
+      <div><Label>Giá trị giải thưởng</Label><Input className="mt-2" type="number" min="1" value={prizeValue} onChange={(e) => setPrizeValue(e.target.value)} required /></div>
     </div>
     <Button type="submit" disabled={saving}><Save className="h-4 w-4" />{saving ? "Đang lưu..." : "Lưu bản nháp"}</Button>
   </form>;

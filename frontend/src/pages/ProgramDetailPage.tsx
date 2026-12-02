@@ -91,7 +91,7 @@ const ProgramDetailPage = () => {
           </div>
 
           <section className="mt-8 rounded-xl border border-border bg-card p-6 shadow-e1">
-            <h2 className="text-lg font-bold tracking-[-0.01em]">Cơ cấu giải thưởng</h2>
+            <h2 className="text-lg font-bold tracking-[-0.01em]">Giải thưởng duy nhất</h2>
             <div className="mt-4 overflow-hidden rounded-lg border border-border">
               <Table>
                 <TableHeader>

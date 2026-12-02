@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Coins,
   LayoutDashboard,
@@ -31,9 +31,9 @@ const roleLabels = {
   ADMIN: "Quản trị",
 } as const;
 
-export function BrandMark({ compact = false }: { compact?: boolean }) {
+export function BrandMark({ compact = false, to = "/" }: { compact?: boolean; to?: string }) {
   return (
-    <Link to="/" className="flex items-center gap-2.5">
+    <Link to={to} className="flex items-center gap-2.5">
       <span className="relative flex h-9 w-9 items-center justify-center rounded-md bg-gradient-gold shadow-glow-gold">
         <Ticket className="h-5 w-5 text-primary-foreground" strokeWidth={2.4} />
       </span>
@@ -284,6 +284,28 @@ export function SiteFooter() {
 }
 
 export function SiteLayout({ children }: { children?: React.ReactNode }) {
+  const { currentUser, authReady } = useLottery();
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (
+      authReady
+      && currentUser?.role === "USER"
+      && !currentUser.profileComplete
+      && location.pathname !== "/tai-khoan"
+    ) {
+      navigate("/tai-khoan?required=1", { replace: true });
+    }
+  }, [authReady, currentUser, location.pathname, navigate]);
+
+  if (!authReady) {
+    return <div className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">Đang kiểm tra phiên đăng nhập...</div>;
+  }
+  if (currentUser && currentUser.role !== "USER") {
+    return <Navigate to="/quan-tri" replace />;
+  }
+
   return (
     <div className="flex min-h-screen flex-col">
       <SiteHeader />

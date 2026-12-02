@@ -192,8 +192,9 @@ CREATE TABLE draw_results (
     result_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     draw_id BIGINT NOT NULL,
     program_id BIGINT NOT NULL,
-    ticket_id BIGINT NOT NULL REFERENCES lottery_tickets(ticket_id),
+    ticket_id BIGINT REFERENCES lottery_tickets(ticket_id),
     prize_id BIGINT REFERENCES prizes(prize_id),
+    announced_number VARCHAR(30) NOT NULL,
     result_rank INTEGER,
     is_winner BOOLEAN NOT NULL DEFAULT TRUE,
     verification_data JSONB NOT NULL DEFAULT '{}'::JSONB,
@@ -202,13 +203,14 @@ CREATE TABLE draw_results (
         FOREIGN KEY (draw_id, program_id)
         REFERENCES draws(draw_id, program_id),
     CONSTRAINT uq_draw_result_ticket UNIQUE (draw_id, ticket_id),
+    CONSTRAINT uq_draw_announced_number UNIQUE (draw_id, announced_number),
     CONSTRAINT ck_result_rank CHECK (
         result_rank IS NULL OR result_rank > 0
     ),
     CONSTRAINT ck_result_prize CHECK (
-        (is_winner = TRUE AND prize_id IS NOT NULL)
+        (is_winner = TRUE AND prize_id IS NOT NULL AND ticket_id IS NOT NULL)
         OR
-        (is_winner = FALSE AND prize_id IS NULL)
+        (is_winner = FALSE AND ticket_id IS NULL)
     )
 );
 
@@ -321,4 +323,15 @@ ALTER TABLE users
 ADD COLUMN address TEXT,
 ADD COLUMN province VARCHAR(100),
 ADD COLUMN district VARCHAR(100),
-ADD COLUMN ward VARCHAR(100);
+ADD COLUMN ward VARCHAR(100),
+ADD COLUMN preferred_contact_method VARCHAR(20);
+
+CREATE TABLE email_verification_codes (
+    user_id BIGINT PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
+    otp_hash CHAR(64) NOT NULL,
+    otp_salt CHAR(32) NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_sent_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT ck_email_verification_attempts CHECK (attempts >= 0)
+);

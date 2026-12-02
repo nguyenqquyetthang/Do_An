@@ -17,7 +17,6 @@ import type {
   Ledger,
   Order,
   PrizeCategory,
-  PrizeTerm,
   Program,
   TicketCellState,
 } from "@/data/types";
@@ -38,12 +37,12 @@ export interface NewProgramInput {
   name: string;
   description: string;
   prizeName: string;
+  prizeValue: number;
   ticketPrice: number;
   totalNumbers: number;
   startAt: string;
   endAt: string;
   category: PrizeCategory;
-  prizeTerms: PrizeTerm[];
   secret: string;
   mediaName?: string;
   mediaKind?: "image" | "video";
@@ -54,8 +53,10 @@ export interface NewProgramInput {
 
 interface LotteryContextValue extends AppState {
   currentUser: DemoUser | null;
-  login: (email: string, password: string) => Promise<{ ok: boolean; error?: string; userRole?: DemoUser["role"] }>;
-  updateProfile: (input: { fullName: string; email: string; phone?: string; address?: string; province?: string; district?: string; ward?: string }) => Promise<{ ok: boolean; error?: string }>;
+  authReady: boolean;
+  login: (identifier: string, password: string) => Promise<{ ok: boolean; error?: string; userRole?: DemoUser["role"]; profileComplete?: boolean }>;
+  updateProfile: (input: { fullName: string; phone?: string; address?: string; province?: string; district?: string; ward?: string; preferredContactMethod?: "email" | "phone" | "zalo" }) => Promise<{ ok: boolean; error?: string }>;
+  changeUsername: (username: string, otp: string) => Promise<{ ok: boolean; error?: string; username?: string }>;
   logout: () => void;
   getProgram: (id: string) => Program | undefined;
   getLedger: (id: string) => Ledger;
@@ -83,6 +84,7 @@ function normalizeUser(user: ApiAuthUser): DemoUser {
   const role = user.role.toUpperCase();
   return {
     id: String(user.userId),
+    username: user.username,
     name: user.fullName?.trim() || user.username?.trim() || user.email,
     email: user.email,
     phone: user.phone ?? undefined,
@@ -90,6 +92,9 @@ function normalizeUser(user: ApiAuthUser): DemoUser {
     province: user.province ?? undefined,
     district: user.district ?? undefined,
     ward: user.ward ?? undefined,
+    preferredContactMethod: user.preferredContactMethod ?? undefined,
+    profileComplete: user.profileComplete
+      ?? Boolean(user.phone?.trim() && user.address?.trim() && user.preferredContactMethod),
     password: "",
     role: role === "ADMIN" || role === "ORGANIZER" || role === "DRAW_OPERATOR" ? role : "USER",
     balance: Number(user.balance ?? 0),
@@ -103,7 +108,14 @@ function normalizeProgram(program: Program): Program {
 
   const prizes = Array.isArray(raw.prizes) ? raw.prizes as Array<Record<string, unknown>> : [];
   const rawWinners = Array.isArray(raw.winners) ? raw.winners as Array<Record<string, unknown>> : [];
+  const rawDrawResults = Array.isArray(raw.result_entries) ? raw.result_entries as Array<Record<string, unknown>> : [];
   const firstPrize = prizes[0];
+  const imageUrl = typeof firstPrize?.image_url === "string"
+    ? firstPrize.image_url
+    : typeof firstPrize?.imageUrl === "string" ? firstPrize.imageUrl : undefined;
+  const videoUrl = typeof firstPrize?.video_url === "string"
+    ? firstPrize.video_url
+    : typeof firstPrize?.videoUrl === "string" ? firstPrize.videoUrl : undefined;
   const storedStatus = String(raw.status ?? "draft");
   const startAt = String(raw.start_time ?? new Date().toISOString());
   const endAt = String(raw.end_time ?? startAt);
@@ -151,6 +163,8 @@ function normalizeProgram(program: Program): Program {
           value: Number(prize.estimated_value ?? 0),
         }))
       : [{ id: "main", label: "Giải thưởng", quantity: 1, value: Number(raw.prize_value ?? 0) }],
+    mediaUrl: videoUrl ?? imageUrl,
+    mediaKind: videoUrl ? "video" : imageUrl ? "image" : undefined,
     ticketPrice: Number(raw.ticket_price ?? 0),
     totalNumbers: Number(raw.total_tickets ?? 0),
     numberLength: String(raw.total_tickets ?? 0).length,
@@ -175,6 +189,12 @@ function normalizeProgram(program: Program): Program {
       number: Number(winner.number),
       ownerName: String(winner.ownerName ?? "Không xác định"),
       status: winner.status === "awarded" ? "paid" as const : winner.status === "verified" ? "confirmed" as const : "pending" as const,
+    })),
+    drawResults: rawDrawResults.map((result) => ({
+      prizeId: String(result.prizeId ?? ""),
+      prizeName: String(result.prizeName ?? "Giải thưởng"),
+      ticketNumber: String(result.ticketNumber ?? ""),
+      isWinner: Boolean(result.isWinner),
     })),
   };
 }
@@ -251,9 +271,13 @@ const LotteryContext = createContext<LotteryContextValue | null>(null);
 export function LotteryProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AppState>(emptyState);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [authReady, setAuthReady] = useState(false);
 
   useEffect(() => {
-    if (!window.localStorage.getItem("luckydraw:token")) return;
+    if (!window.localStorage.getItem("luckydraw:token")) {
+      setAuthReady(true);
+      return;
+    }
     api.me()
       .then(({ user }) => {
         const normalizedUser = normalizeUser(user);
@@ -272,7 +296,8 @@ export function LotteryProvider({ children }: { children: ReactNode }) {
       .catch(() => {
         window.localStorage.removeItem("luckydraw:token");
         setCurrentUserId(null);
-      });
+      })
+      .finally(() => setAuthReady(true));
   }, []);
 
   const currentUser = useMemo(
@@ -405,9 +430,9 @@ export function LotteryProvider({ children }: { children: ReactNode }) {
     [state.programs, state.ledgers],
   );
 
-  const login = useCallback(async (email: string, password: string) => {
+  const login = useCallback(async (identifier: string, password: string) => {
     try {
-      const { token, user } = await api.login(email, password);
+      const { token, user } = await api.login(identifier, password);
       const normalizedUser = normalizeUser(user);
       window.localStorage.setItem("luckydraw:token", token);
       setState((previous) => ({
@@ -415,13 +440,32 @@ export function LotteryProvider({ children }: { children: ReactNode }) {
         users: [...previous.users.filter((item) => item.id !== normalizedUser.id), normalizedUser],
       }));
       setCurrentUserId(normalizedUser.id);
-      return { ok: true, userRole: normalizedUser.role };
+      return {
+        ok: true,
+        userRole: normalizedUser.role,
+        profileComplete: normalizedUser.profileComplete,
+      };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : "Đăng nhập không thành công." };
     }
   }, []);
 
-  const updateProfile = useCallback(async (input: { fullName: string; email: string; phone?: string; address?: string; province?: string; district?: string; ward?: string }) => {
+  const changeUsername = useCallback<LotteryContextValue["changeUsername"]>(async (username, otp) => {
+    try {
+      const result = await api.changeUsername({ username, otp });
+      setState((previous) => ({
+        ...previous,
+        users: previous.users.map((user) =>
+          user.id === currentUserId ? { ...user, username: result.username } : user,
+        ),
+      }));
+      return { ok: true, username: result.username };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : "Không thể đổi tên tài khoản." };
+    }
+  }, [currentUserId]);
+
+  const updateProfile = useCallback(async (input: { fullName: string; phone?: string; address?: string; province?: string; district?: string; ward?: string; preferredContactMethod?: "email" | "phone" | "zalo" }) => {
     try {
       const { user } = await api.updateProfile(input);
       const normalizedUser = normalizeUser(user);
@@ -581,7 +625,7 @@ export function LotteryProvider({ children }: { children: ReactNode }) {
         programCode: `P-${Date.now()}`,
         programName: input.name,
         description: input.description,
-        rules: input.prizeTerms.map((term) => `${term.label}: ${term.quantity} giải`).join("\n"),
+        rules: `Chương trình có một giải thưởng: ${input.prizeName}.`,
         ticketPrice: input.ticketPrice,
         totalTickets: input.totalNumbers,
         startTime: input.startAt,
@@ -589,8 +633,8 @@ export function LotteryProvider({ children }: { children: ReactNode }) {
         drawTime: input.endAt,
         status: initialStatus,
         prizeName: input.prizeName,
-        prizeValue: input.prizeTerms.reduce((sum, term) => sum + term.value * term.quantity, 0),
-          ...(input.mediaKind === "image" ? { imageUrl: input.mediaUrl } : { videoUrl: input.mediaUrl }),
+        prizeValue: input.prizeValue,
+        ...(input.mediaKind === "image" ? { imageUrl: input.mediaUrl } : { videoUrl: input.mediaUrl }),
       });
       const program = normalizeProgram(created);
       setState((prev) => ({
@@ -713,9 +757,11 @@ export function LotteryProvider({ children }: { children: ReactNode }) {
   const value: LotteryContextValue = {
     ...state,
     currentUser,
+    authReady,
     login,
     logout,
     updateProfile,
+    changeUsername,
     getProgram,
     getLedger,
     programStats,
