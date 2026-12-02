@@ -212,20 +212,22 @@ const AdminProgramsPage = () => {
                           if (reason?.trim()) void import("@/lib/api").then(({ api }) => api.adminRerunRequest(program.id, reason.trim())).then(() => toast.success("Đã lập yêu cầu, kết quả cũ vẫn được giữ nguyên.")).catch((error) => toast.error(error instanceof Error ? error.message : "Không thể lập yêu cầu."));
                         }}>Yêu cầu xử lý lại</Button>
                       )}
-                      {program.status === "active" && (
+                      {currentUser?.role === "ADMIN" && program.status === "active" && (
                         <Button
                           size="sm"
                           variant="outline"
                           onClick={() => {
-                            setProgramStatus(program.id, "closed");
-                            toast.success(`${program.code} đã khoá bán.`);
+                            void setProgramStatus(program.id, "closed")
+                              .then(() => toast.success(`${program.code} đã khoá bán.`))
+                              .catch((error) => toast.error(error instanceof Error ? error.message : "Không thể khoá bán."));
                           }}
                         >
                           <Lock className="h-3.5 w-3.5" />
                           Khoá bán
                         </Button>
                       )}
-                      {(program.status === "ended" || program.status === "closed" || program.status === "published") && (
+                      {(currentUser?.role === "ADMIN" || currentUser?.role === "DRAW_OPERATOR")
+                        && (program.status === "ended" || program.status === "closed" || program.status === "published") && (
                         <Button asChild size="sm" variant="subtle">
                           <Link to={`/quan-tri/quay-so?program=${program.id}`}>
                             <Wand2 className="h-3.5 w-3.5" />

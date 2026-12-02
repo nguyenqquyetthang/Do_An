@@ -47,6 +47,7 @@ CREATE TABLE lottery_programs (
     end_time TIMESTAMPTZ,
     draw_time TIMESTAMPTZ,
     status VARCHAR(20) NOT NULL DEFAULT 'draft',
+    seed_commitment CHAR(64),
     published_at TIMESTAMPTZ,
     rejection_reason TEXT,
     reviewed_by BIGINT REFERENCES users(user_id),
@@ -155,6 +156,9 @@ CREATE TABLE payments (
     is_simulated BOOLEAN NOT NULL DEFAULT TRUE,
     transaction_reference VARCHAR(100),
     paid_at TIMESTAMPTZ,
+    idempotency_key VARCHAR(120) UNIQUE,
+    qr_code_url TEXT,
+    metadata JSONB DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT ck_payment_amount CHECK (amount >= 0),
     CONSTRAINT ck_payment_status CHECK (
@@ -249,6 +253,8 @@ CREATE TABLE audit_logs (
     new_data JSONB,
     ip_address INET,
     user_agent TEXT,
+    prev_hash CHAR(64),
+    entry_hash CHAR(64),
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -335,3 +341,42 @@ CREATE TABLE email_verification_codes (
     last_sent_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT ck_email_verification_attempts CHECK (attempts >= 0)
 );
+
+CREATE TABLE program_draw_operators (
+    assignment_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    program_id BIGINT NOT NULL REFERENCES lottery_programs(program_id) ON DELETE CASCADE,
+    operator_user_id BIGINT NOT NULL REFERENCES users(user_id),
+    assigned_by BIGINT NOT NULL REFERENCES users(user_id),
+    assigned_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (program_id, operator_user_id)
+);
+
+CREATE TABLE idempotency_records (
+    idempotency_key VARCHAR(120) PRIMARY KEY,
+    user_id BIGINT REFERENCES users(user_id) ON DELETE CASCADE,
+    endpoint VARCHAR(200) NOT NULL,
+    order_id BIGINT REFERENCES orders(order_id) ON DELETE CASCADE,
+    response_code INTEGER NOT NULL,
+    response_body JSONB NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE account_security_codes (
+    user_id BIGINT PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
+    purpose VARCHAR(30) NOT NULL,
+    otp_hash CHAR(64) NOT NULL,
+    otp_salt CHAR(32) NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_sent_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT ck_account_security_purpose CHECK (
+        purpose IN ('change_username', 'change_password', 'recover_username', 'reset_password')
+    ),
+    CONSTRAINT ck_account_security_attempts CHECK (attempts >= 0)
+);
+
+CREATE INDEX idx_draw_operator_program ON program_draw_operators(program_id);
+CREATE INDEX idx_draw_operator_user ON program_draw_operators(operator_user_id);
+CREATE INDEX idx_idempotency_key_user ON idempotency_records(idempotency_key, user_id);
+CREATE INDEX idx_orders_pending_expires ON orders(expires_at) WHERE status = 'pending';
+CREATE INDEX idx_programs_schedule ON lottery_programs(status, start_time, end_time);

@@ -8,10 +8,9 @@ import {
   type ReactNode,
 } from "react";
 
-import { appendAudit } from "@/lib/audit";
 import { buildCommitment, deriveWinners, type DrawnNumber } from "@/lib/draw";
-import { api } from "@/lib/api";
-import type { ApiAuthUser, ApiOrder, ApiTicket } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
+import type { ApiAuthUser, ApiTicket } from "@/lib/api";
 import type {
   DemoUser,
   Ledger,
@@ -71,7 +70,7 @@ interface LotteryContextValue extends AppState {
   createProgram: (input: NewProgramInput) => Promise<Program>;
   setProgramStatus: (programId: string, status: Program["status"], rejectionReason?: string) => Promise<void>;
   submitProgram: (programId: string) => Promise<void>;
-  publishResults: (programId: string, seed: string) => Program | undefined;
+  publishResults: (programId: string, seed: string) => Promise<{ ok: true; program?: Program } | { ok: false; error: string }>;
   previewDraw: (programId: string, seed: string) => DrawnNumber[];
   verifyResults: (programId: string, seed: string) => { valid: boolean; derived: DrawnNumber[] };
   resetDemo: () => void;
@@ -170,8 +169,8 @@ function normalizeProgram(program: Program): Program {
     numberLength: String(raw.total_tickets ?? 0).length,
     startAt,
     endAt,
-    drawnAt: raw.draw_time ? String(raw.draw_time) : undefined,
-    publishedAt: raw.published_at ? String(raw.published_at) : rawWinners.length > 0 ? String(raw.draw_completed_at ?? raw.draw_time ?? new Date().toISOString()) : undefined,
+    drawnAt: raw.draw_completed_at ? String(raw.draw_completed_at) : raw.draw_time ? String(raw.draw_time) : undefined,
+    publishedAt: raw.published_at ? String(raw.published_at) : rawDrawResults.length > 0 ? String(raw.draw_completed_at ?? raw.draw_time ?? new Date().toISOString()) : undefined,
     status: mappedStatus,
     drawOperatorId: raw.assigned_operator_id ? String(raw.assigned_operator_id) : undefined,
     rejectionReason: raw.rejection_reason ? String(raw.rejection_reason) : undefined,
@@ -180,7 +179,7 @@ function normalizeProgram(program: Program): Program {
     rules: typeof raw.rules === "string" ? raw.rules.split(/\r?\n/).filter(Boolean) : [],
     organizer: "LuckyDraw",
     organizerId: String(raw.created_by ?? ""),
-    commitHash: String(raw.draw_commitment ?? raw.commitment ?? raw.program_code ?? raw.program_id),
+    commitHash: String(raw.draw_commitment ?? raw.seed_commitment ?? raw.commitment ?? raw.program_code ?? raw.program_id),
     serverSecret: "",
     publicSeed: raw.public_seed ? String(raw.public_seed) : undefined,
     winners: rawWinners.map((winner) => ({
@@ -223,7 +222,9 @@ function normalizeOrder(order: any, currentUser: DemoUser): Order {
       ? "paid"
       : order?.status === "pending" || order?.status === "held"
         ? "held"
-        : "expired";
+        : order?.status === "cancelled"
+          ? "cancelled"
+          : "expired";
   const createdAt = order?.created_at ?? order?.createdAt ?? new Date().toISOString();
   const holdUntil = order?.expires_at
     ? new Date(order.expires_at).getTime()
@@ -234,7 +235,7 @@ function normalizeOrder(order: any, currentUser: DemoUser): Order {
   return {
     id: String(order.order_id),
     orderCode: order.order_code,
-    programId: String(firstTicket?.programId ?? ""),
+    programId,
     userId: currentUser.id,
     userName: currentUser.name,
     numbers,
@@ -252,13 +253,16 @@ function ledgerFromTickets(tickets: ApiTicket[], userId: string): Ledger {
   for (const ticket of tickets) {
     const number = Number.parseInt(ticket.ticket_number, 10);
     if (!Number.isFinite(number)) continue;
-    if (ticket.status === "sold") ledger.sold.set(number, { orderId: "", userId: "", userName: "" });
+    const ownerUserId = ticket.is_mine && userId ? userId : "";
+    if (ticket.status === "sold") {
+      ledger.sold.set(number, { orderId: "", userId: ownerUserId, userName: ticket.is_mine ? "Bạn" : "" });
+    }
     if (ticket.status === "void" || ticket.status === "unavailable") ledger.unavailable.add(number);
     if (ticket.status === "held" && ticket.held_until) {
       ledger.held.set(number, {
         orderId: "",
-        userId: "",
-        userName: "Người dùng khác",
+        userId: ownerUserId,
+        userName: ticket.is_mine ? "Bạn" : "Người dùng khác",
         until: new Date(ticket.held_until).getTime(),
       });
     }
@@ -279,19 +283,24 @@ export function LotteryProvider({ children }: { children: ReactNode }) {
       return;
     }
     api.me()
-      .then(({ user }) => {
+      .then(async ({ user }) => {
         const normalizedUser = normalizeUser(user);
         setState((previous) => ({
           ...previous,
           users: [...previous.users.filter((item) => item.id !== normalizedUser.id), normalizedUser],
         }));
         setCurrentUserId(normalizedUser.id);
-        return api.myOrders().then((orders) => {
-          setState((previous) => ({
-            ...previous,
-            orders: orders.map((order) => normalizeOrder(order, normalizedUser)),
-          }));
-        });
+        if (normalizedUser.role === "USER") {
+          try {
+            const orders = await api.myOrders();
+            setState((previous) => ({
+              ...previous,
+              orders: orders.map((order) => normalizeOrder(order, normalizedUser)),
+            }));
+          } catch {
+            // Keep authenticated session even if orders query temporarily fails
+          }
+        }
       })
       .catch(() => {
         window.localStorage.removeItem("luckydraw:token");
@@ -435,9 +444,19 @@ export function LotteryProvider({ children }: { children: ReactNode }) {
       const { token, user } = await api.login(identifier, password);
       const normalizedUser = normalizeUser(user);
       window.localStorage.setItem("luckydraw:token", token);
+      let userOrders: Order[] = [];
+      if (normalizedUser.role === "USER") {
+        try {
+          const orders = await api.myOrders();
+          userOrders = orders.map((order) => normalizeOrder(order, normalizedUser));
+        } catch {
+          userOrders = [];
+        }
+      }
       setState((previous) => ({
         ...previous,
         users: [...previous.users.filter((item) => item.id !== normalizedUser.id), normalizedUser],
+        orders: userOrders,
       }));
       setCurrentUserId(normalizedUser.id);
       return {
@@ -482,6 +501,7 @@ export function LotteryProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(() => {
     window.localStorage.removeItem("luckydraw:token");
     setCurrentUserId(null);
+    setState((previous) => ({ ...previous, orders: [] }));
   }, []);
 
   const cellStateOf = useCallback(
@@ -555,7 +575,13 @@ export function LotteryProvider({ children }: { children: ReactNode }) {
       }));
       return { ok: true, order };
     } catch (error) {
-      return { ok: false, taken: [], error: error instanceof Error ? error.message : "Không thể giữ vé." };
+      let taken: number[] = [];
+      if (error instanceof ApiError && Array.isArray(error.body.takenNumbers)) {
+        taken = error.body.takenNumbers
+          .map((item) => Number.parseInt(String(item), 10))
+          .filter((num) => Number.isFinite(num));
+      }
+      return { ok: false, taken, error: error instanceof Error ? error.message : "Không thể giữ vé." };
     }
   }, [state.programs, state.users, currentUserId]);
 
@@ -617,12 +643,12 @@ export function LotteryProvider({ children }: { children: ReactNode }) {
 
   const createProgram = useCallback<LotteryContextValue["createProgram"]>(
     async (input) => {
-      const initialStatus = !input.publish
-        ? "draft"
-        : "pending_review";
+      const initialStatus = !input.publish ? "draft" : "pending_review";
+      const programCode = `P-${Date.now()}`;
+      const commitHash = buildCommitment(programCode, input.secret || programCode);
 
       const created = await api.createProgram({
-        programCode: `P-${Date.now()}`,
+        programCode,
         programName: input.name,
         description: input.description,
         rules: `Chương trình có một giải thưởng: ${input.prizeName}.`,
@@ -631,6 +657,7 @@ export function LotteryProvider({ children }: { children: ReactNode }) {
         startTime: input.startAt,
         endTime: input.endAt,
         drawTime: input.endAt,
+        commitHash,
         status: initialStatus,
         prizeName: input.prizeName,
         prizeValue: input.prizeValue,
@@ -679,58 +706,29 @@ export function LotteryProvider({ children }: { children: ReactNode }) {
   );
 
   const publishResults = useCallback<LotteryContextValue["publishResults"]>(
-    (programId, seed) => {
-      const program = state.programs.find((item) => item.id === programId);
-      if (!program) return undefined;
-      const ledger = state.ledgers[programId];
-      const now = new Date().toISOString();
-
-      const winners = deriveWinners({
-        commitment: program.commitHash,
-        seed,
-        totalNumbers: program.totalNumbers,
-        terms: program.prizeTerms.map((term) => ({ id: term.id, label: term.label, quantity: term.quantity })),
-      }).map((item) => ({
-        ...item,
-        ownerName: ledger?.sold.get(item.number)?.userName ?? "Không có người nhận",
-        status: "pending" as const,
-      }));
-
-      const published: Program = {
-        ...program,
-        status: "published",
-        publicSeed: seed,
-        drawnAt: now,
-        publishedAt: now,
-        winners,
-      };
-
-      setState((prev) => ({
-        ...prev,
-        programs: prev.programs.map((item) => (item.id === programId ? published : item)),
-        audit: appendAudit(
-          appendAudit(prev.audit, {
-            at: now,
-            actor: prev.users.find((user) => user.id === program.organizerId)?.name ?? program.organizer,
-            actorRole: "ORGANIZER",
-            action: "DRAW_RESULT",
-            entity: `Program ${program.code}`,
-            detail: `Public seed: ${seed} · ${winners.length} số trúng`,
-          }),
-          {
-            at: now,
-            actor: prev.users.find((user) => user.id === program.organizerId)?.name ?? program.organizer,
-            actorRole: "ORGANIZER",
-            action: "PUBLISH_RESULT",
-            entity: `Program ${program.code}`,
-            detail: `Công bố ${winners.length} số trúng thưởng`,
-          },
-        ),
-      }));
-
-      return published;
+    async (programId, seed) => {
+      try {
+        await api.drawProgram(programId, seed);
+        const refreshedRaw = await (currentUser?.role === "DRAW_OPERATOR"
+          ? api.operatorPrograms()
+          : currentUser && (currentUser.role === "ADMIN" || currentUser.role === "ORGANIZER")
+            ? api.getAdminPrograms()
+            : api.getPrograms());
+        const normalizedPrograms = refreshedRaw.map(normalizeProgram);
+        const updatedProgram = normalizedPrograms.find((item) => item.id === programId);
+        setState((prev) => ({
+          ...prev,
+          programs: normalizedPrograms,
+        }));
+        return { ok: true, program: updatedProgram };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : "Không thể thực hiện quay thưởng.",
+        };
+      }
     },
-    [state.programs, state.ledgers],
+    [currentUser],
   );
 
   const verifyResults = useCallback<LotteryContextValue["verifyResults"]>(
@@ -743,7 +741,9 @@ export function LotteryProvider({ children }: { children: ReactNode }) {
         totalNumbers: program.totalNumbers,
         terms: program.prizeTerms.map((term) => ({ id: term.id, label: term.label, quantity: term.quantity })),
       });
-      const publishedNumbers = (program.winners ?? []).map((winner) => winner.number).join(",");
+      const publishedNumbers = program.drawResults && program.drawResults.length > 0
+        ? program.drawResults.map((entry) => Number.parseInt(entry.ticketNumber, 10)).join(",")
+        : (program.winners ?? []).map((winner) => winner.number).join(",");
       return { valid: publishedNumbers === derived.map((item) => item.number).join(","), derived };
     },
     [state.programs],

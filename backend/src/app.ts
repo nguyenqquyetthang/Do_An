@@ -1,5 +1,4 @@
 import cors from 'cors';
-import crypto from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import bcrypt from 'bcryptjs';
 import multer from 'multer';
@@ -9,7 +8,17 @@ import * as authController from './controllers/auth.controller.js';
 import { config } from './config/env.js';
 import { isCloudinaryConfigured, uploadMediaToCloudinary } from './services/cloudinary.service.js';
 import {
+  buildDrawRandomness,
+  buildProgramCommitment,
+  computeResultHash,
+  deriveDeterministicDraw,
+} from './services/draw.service.js';
+import { verifyHashChainRows, writeAuditLog } from './services/audit.service.js';
+import { logEvent, requestLogger } from './middleware/logger.js';
+import { createRateLimiter, parsePositiveIntParam, securityHeaders } from './middleware/security.js';
+import {
   asyncRoute,
+  optionalAuth,
   requireAdmin,
   requireAuth,
   requireBuyer,
@@ -19,12 +28,23 @@ import {
 import type { AuthenticatedRequest } from './types/http.js';
 
 const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+app.use(securityHeaders);
+app.use(requestLogger);
+
+class CorsOriginError extends Error {
+  statusCode = 403;
+}
+
 const allowedOrigins = new Set([
   config.frontendOrigin,
   'http://localhost:5173',
   'http://127.0.0.1:5173',
   'http://localhost:5174',
   'http://127.0.0.1:5174',
+  'http://localhost:8080',
+  'http://127.0.0.1:8080',
 ]);
 app.use(cors({
   origin: (origin, callback) => {
@@ -32,10 +52,28 @@ app.use(cors({
       callback(null, true);
       return;
     }
-    callback(new Error(`Origin không được phép: ${origin}`));
+    callback(new CorsOriginError(`Origin không được phép: ${origin}`));
   },
+  credentials: true,
 }));
 app.use(express.json({ limit: '1mb' }));
+
+const authRateLimiter = createRateLimiter({
+  name: 'auth',
+  windowMs: Number(process.env.AUTH_RATE_LIMIT_WINDOW_MS ?? 15 * 60 * 1000),
+  maxRequests: Number(process.env.AUTH_RATE_LIMIT_MAX ?? 30),
+  message: 'Quá nhiều yêu cầu xác thực. Vui lòng thử lại sau ít phút.',
+});
+
+const apiRateLimiter = createRateLimiter({
+  name: 'api',
+  windowMs: Number(process.env.API_RATE_LIMIT_WINDOW_MS ?? 60 * 1000),
+  maxRequests: Number(process.env.API_RATE_LIMIT_MAX ?? 300),
+  message: 'Hệ thống nhận quá nhiều yêu cầu từ địa chỉ IP của bạn. Vui lòng chậm lại.',
+});
+
+app.use('/api', apiRateLimiter);
+
 const mediaUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 100 * 1024 * 1024 },
@@ -74,10 +112,11 @@ const programSchema = z.object({
   description: z.string().max(5000).optional(),
   rules: z.string().max(10000).optional(),
   ticketPrice: z.number().nonnegative(),
-  totalTickets: z.number().int().positive(),
+  totalTickets: z.number().int().positive().max(100_000),
   startTime: z.string().datetime().optional(),
   endTime: z.string().datetime().optional(),
   drawTime: z.string().datetime().optional(),
+  commitHash: z.string().regex(/^[a-fA-F0-9]{64}$/, 'Commitment phải là chuỗi SHA-256 64 ký tự hex.').optional(),
   status: z.enum([
     'draft', 'pending_review', 'rejected', 'upcoming', 'active', 'ended',
     'published', 'closed', 'drawing', 'completed', 'cancelled', 'suspended',
@@ -86,7 +125,12 @@ const programSchema = z.object({
 
 app.get('/api/health', asyncRoute(async (_request, response) => {
   await pool.query('SELECT 1');
-  response.json({ status: 'ok', database: 'connected' });
+  response.json({
+    status: 'ok',
+    database: 'connected',
+    uptimeSeconds: Math.round(process.uptime()),
+    timestamp: new Date().toISOString(),
+  });
 }));
 
 app.post('/api/organizer/media', requireAuth, requireProgramManager, (request, response, next) => {
@@ -121,21 +165,24 @@ app.post('/api/organizer/media', requireAuth, requireProgramManager, (request, r
     const uploaded = await uploadMediaToCloudinary(request.file);
     response.status(201).json(uploaded);
   } catch (error) {
-    console.error('Cloudinary media upload failed.', error);
+    logEvent('ERROR', 'cloudinary_upload_failed', {
+      requestId: request.requestId,
+      message: error instanceof Error ? error.message : 'Unknown error',
+    });
     response.status(502).json({ error: 'Không thể lưu tệp trên Cloudinary. Vui lòng kiểm tra cấu hình và thử lại.' });
   }
 }));
 
-app.post('/api/auth/register', asyncRoute(authController.register));
-app.post('/api/auth/verify-email', asyncRoute(authController.verifyEmail));
-app.post('/api/auth/resend-verification', asyncRoute(authController.resendVerificationCode));
-app.post('/api/auth/recovery/request', asyncRoute(authController.requestRecoveryOtp));
-app.post('/api/auth/recovery/username', asyncRoute(authController.recoverUsername));
-app.post('/api/auth/recovery/reset-password', asyncRoute(authController.resetForgottenPassword));
-app.post('/api/auth/login', asyncRoute(authController.login));
+app.post('/api/auth/register', authRateLimiter, asyncRoute(authController.register));
+app.post('/api/auth/verify-email', authRateLimiter, asyncRoute(authController.verifyEmail));
+app.post('/api/auth/resend-verification', authRateLimiter, asyncRoute(authController.resendVerificationCode));
+app.post('/api/auth/recovery/request', authRateLimiter, asyncRoute(authController.requestRecoveryOtp));
+app.post('/api/auth/recovery/username', authRateLimiter, asyncRoute(authController.recoverUsername));
+app.post('/api/auth/recovery/reset-password', authRateLimiter, asyncRoute(authController.resetForgottenPassword));
+app.post('/api/auth/login', authRateLimiter, asyncRoute(authController.login));
 app.get('/api/auth/me', requireAuth, asyncRoute(authController.me));
 app.patch('/api/auth/profile', requireAuth, asyncRoute(authController.updateProfile));
-app.post('/api/auth/security-otp', requireAuth, asyncRoute(authController.requestSecurityOtp));
+app.post('/api/auth/security-otp', authRateLimiter, requireAuth, asyncRoute(authController.requestSecurityOtp));
 app.post('/api/auth/change-username', requireAuth, asyncRoute(authController.changeUsername));
 app.post('/api/auth/change-password', requireAuth, asyncRoute(authController.changePassword));
 
@@ -145,7 +192,6 @@ export async function syncProgramStatuses() {
   isSyncing = true;
   try {
     // Tự động chuyển 'upcoming' / 'published' sang 'active' khi start_time <= CURRENT_TIMESTAMP
-    // Sử dụng câu lệnh UPDATE nguyên tử của PostgreSQL (Row-level lock) để tránh race condition
     await pool.query(`
       UPDATE lottery_programs
       SET status = 'active', updated_at = CURRENT_TIMESTAMP
@@ -164,7 +210,24 @@ export async function syncProgramStatuses() {
         AND end_time <= CURRENT_TIMESTAMP;
     `);
 
-    // Tự động giải phóng các vé giữ quá hạn mà chưa thanh toán
+    // Đánh dấu đơn hàng pending quá hạn sang 'expired' và giải phóng vé giữ liên quan
+    await pool.query(`
+      WITH expired_orders AS (
+        UPDATE orders
+        SET status = 'expired', updated_at = CURRENT_TIMESTAMP
+        WHERE status = 'pending'
+          AND expires_at IS NOT NULL
+          AND expires_at <= CURRENT_TIMESTAMP
+        RETURNING order_id
+      )
+      UPDATE lottery_tickets t
+      SET status = 'available', held_by = NULL, held_until = NULL
+      FROM order_items oi
+      JOIN expired_orders eo ON eo.order_id = oi.order_id
+      WHERE oi.ticket_id = t.ticket_id AND t.status = 'held';
+    `);
+
+    // Giải phóng các vé giữ quá hạn độc lập (chưa tạo đơn)
     await pool.query(`
       UPDATE lottery_tickets
       SET status = 'available', held_by = NULL, held_until = NULL
@@ -173,53 +236,62 @@ export async function syncProgramStatuses() {
         AND held_until <= CURRENT_TIMESTAMP;
     `);
   } catch (error) {
-    console.error('Lỗi khi đồng bộ trạng thái chương trình:', error);
+    logEvent('ERROR', 'sync_program_statuses_failed', {
+      message: error instanceof Error ? error.message : 'Unknown error',
+    });
   } finally {
     isSyncing = false;
   }
 }
 
+const PROGRAM_ENRICHED_SELECT = `
+  p.*,
+  COALESCE((SELECT COUNT(*) FROM lottery_tickets t WHERE t.program_id = p.program_id AND t.status IN ('held', 'sold')), 0)::int AS reserved_tickets,
+  COALESCE((SELECT MAX(pr.estimated_value) FROM prizes pr WHERE pr.program_id = p.program_id), 0)::numeric AS prize_value,
+  COALESCE((SELECT jsonb_agg(jsonb_build_object(
+              'prize_id', pr.prize_id,
+              'prize_name', pr.prize_name,
+              'estimated_value', pr.estimated_value,
+              'quantity', pr.quantity,
+              'image_url', pr.image_url,
+              'video_url', pr.video_url
+            ) ORDER BY pr.prize_id)
+            FROM prizes pr WHERE pr.program_id = p.program_id), '[]'::jsonb) AS prizes,
+  (SELECT d.revealed_seed FROM draws d WHERE d.program_id = p.program_id AND d.status = 'completed' ORDER BY d.completed_at DESC LIMIT 1) AS public_seed,
+  COALESCE(
+    (SELECT d.seed_commitment FROM draws d WHERE d.program_id = p.program_id AND d.status = 'completed' ORDER BY d.completed_at DESC LIMIT 1),
+    p.seed_commitment
+  ) AS draw_commitment,
+  (SELECT d.completed_at FROM draws d WHERE d.program_id = p.program_id AND d.status = 'completed' ORDER BY d.completed_at DESC LIMIT 1) AS draw_completed_at,
+  (SELECT d.algorithm_version FROM draws d WHERE d.program_id = p.program_id AND d.status = 'completed' ORDER BY d.completed_at DESC LIMIT 1) AS algorithm_version,
+  (SELECT jsonb_agg(jsonb_build_object(
+    'termId', pr.prize_id, 'termLabel', pr.prize_name,
+    'number', t.ticket_number::int, 'ownerName', u.full_name,
+    'status', w.claim_status
+  ) ORDER BY dr.result_rank)
+   FROM draws d
+   JOIN draw_results dr ON dr.draw_id = d.draw_id
+   JOIN lottery_tickets t ON t.ticket_id = dr.ticket_id
+   JOIN prizes pr ON pr.prize_id = dr.prize_id
+   JOIN winners w ON w.result_id = dr.result_id
+   JOIN users u ON u.user_id = w.user_id
+   WHERE d.program_id = p.program_id AND d.status = 'completed') AS winners,
+  (SELECT jsonb_agg(jsonb_build_object(
+    'prizeId', pr.prize_id, 'prizeName', pr.prize_name,
+    'ticketNumber', dr.announced_number, 'isWinner', dr.is_winner
+  ) ORDER BY dr.result_rank)
+   FROM draws d
+   JOIN draw_results dr ON dr.draw_id = d.draw_id
+   LEFT JOIN prizes pr ON pr.prize_id = dr.prize_id
+   WHERE d.program_id = p.program_id AND d.status = 'completed') AS result_entries
+`;
+
 app.get('/api/programs', asyncRoute(async (_request, response) => {
   await syncProgramStatuses();
   const result = await pool.query(
-    `SELECT p.*,
-            COALESCE(SUM(CASE WHEN t.status IN ('held', 'sold') THEN 1 ELSE 0 END), 0)::int AS reserved_tickets,
-            COALESCE((SELECT MAX(pr.estimated_value) FROM prizes pr WHERE pr.program_id = p.program_id), 0)::numeric AS prize_value,
-            COALESCE((SELECT jsonb_agg(jsonb_build_object(
-                        'prize_id', pr.prize_id,
-                        'prize_name', pr.prize_name,
-                        'estimated_value', pr.estimated_value,
-                        'quantity', pr.quantity,
-                        'image_url', pr.image_url,
-                        'video_url', pr.video_url
-                      ) ORDER BY pr.prize_id)
-                      FROM prizes pr WHERE pr.program_id = p.program_id), '[]'::jsonb) AS prizes,
-            (SELECT d.revealed_seed FROM draws d WHERE d.program_id = p.program_id AND d.status = 'completed' ORDER BY d.completed_at DESC LIMIT 1) AS public_seed,
-            (SELECT d.seed_commitment FROM draws d WHERE d.program_id = p.program_id AND d.status = 'completed' ORDER BY d.completed_at DESC LIMIT 1) AS draw_commitment,
-            (SELECT jsonb_agg(jsonb_build_object(
-              'termId', pr.prize_id, 'termLabel', pr.prize_name,
-              'number', t.ticket_number::int, 'ownerName', u.full_name,
-              'status', w.claim_status
-            ) ORDER BY dr.result_rank)
-             FROM draws d
-             JOIN draw_results dr ON dr.draw_id = d.draw_id
-             JOIN lottery_tickets t ON t.ticket_id = dr.ticket_id
-             JOIN prizes pr ON pr.prize_id = dr.prize_id
-             JOIN winners w ON w.result_id = dr.result_id
-             JOIN users u ON u.user_id = w.user_id
-             WHERE d.program_id = p.program_id AND d.status = 'completed') AS winners,
-             (SELECT jsonb_agg(jsonb_build_object(
-               'prizeId', pr.prize_id, 'prizeName', pr.prize_name,
-               'ticketNumber', dr.announced_number, 'isWinner', dr.is_winner
-             ) ORDER BY dr.result_rank)
-              FROM draws d
-              JOIN draw_results dr ON dr.draw_id = d.draw_id
-              LEFT JOIN prizes pr ON pr.prize_id = dr.prize_id
-              WHERE d.program_id = p.program_id AND d.status = 'completed') AS result_entries
+    `SELECT ${PROGRAM_ENRICHED_SELECT}
      FROM lottery_programs p
-     LEFT JOIN lottery_tickets t ON t.program_id = p.program_id
      WHERE p.status IN ('upcoming', 'active', 'ended', 'published', 'closed', 'completed')
-     GROUP BY p.program_id
      ORDER BY p.created_at DESC`,
   );
   response.json(result.rows);
@@ -228,38 +300,14 @@ app.get('/api/programs', asyncRoute(async (_request, response) => {
 app.get('/api/programs/:programId', asyncRoute(async (request, response) => {
   await syncProgramStatuses();
   const result = await pool.query(
-    `SELECT p.*, COALESCE(jsonb_agg(to_jsonb(pr) - 'program_id') FILTER (WHERE pr.prize_id IS NOT NULL), '[]') AS prizes,
-            (SELECT d.revealed_seed FROM draws d WHERE d.program_id = p.program_id AND d.status = 'completed' ORDER BY d.completed_at DESC LIMIT 1) AS public_seed,
-            (SELECT d.seed_commitment FROM draws d WHERE d.program_id = p.program_id AND d.status = 'completed' ORDER BY d.completed_at DESC LIMIT 1) AS draw_commitment,
-            (SELECT jsonb_agg(jsonb_build_object(
-              'termId', pr2.prize_id, 'termLabel', pr2.prize_name,
-              'number', t.ticket_number::int, 'ownerName', u.full_name,
-              'status', w.claim_status
-            ) ORDER BY dr.result_rank)
-             FROM draws d
-             JOIN draw_results dr ON dr.draw_id = d.draw_id
-             JOIN lottery_tickets t ON t.ticket_id = dr.ticket_id
-             JOIN prizes pr2 ON pr2.prize_id = dr.prize_id
-             JOIN winners w ON w.result_id = dr.result_id
-             JOIN users u ON u.user_id = w.user_id
-             WHERE d.program_id = p.program_id AND d.status = 'completed') AS winners,
-             (SELECT jsonb_agg(jsonb_build_object(
-               'prizeId', pr.prize_id, 'prizeName', pr.prize_name,
-               'ticketNumber', dr.announced_number, 'isWinner', dr.is_winner
-             ) ORDER BY dr.result_rank)
-              FROM draws d
-              JOIN draw_results dr ON dr.draw_id = d.draw_id
-              LEFT JOIN prizes pr ON pr.prize_id = dr.prize_id
-              WHERE d.program_id = p.program_id AND d.status = 'completed') AS result_entries
+    `SELECT ${PROGRAM_ENRICHED_SELECT}
      FROM lottery_programs p
-     LEFT JOIN prizes pr ON pr.program_id = p.program_id
      WHERE (
        p.program_id::text = $1
        OR LPAD(p.program_id::text, 3, '0') = $1
        OR p.program_code = $1
      )
-       AND p.status IN ('upcoming', 'active', 'ended', 'published', 'closed', 'completed')
-     GROUP BY p.program_id`,
+       AND p.status IN ('upcoming', 'active', 'ended', 'published', 'closed', 'completed')`,
     [request.params.programId],
   );
   if (!result.rows[0]) {
@@ -269,25 +317,157 @@ app.get('/api/programs/:programId', asyncRoute(async (request, response) => {
   response.json(result.rows[0]);
 }));
 
-app.get('/api/programs/:programId/tickets', asyncRoute(async (request, response) => {
-  const result = await pool.query(
-    `SELECT ticket_id, ticket_number, price, status, held_until
-     FROM lottery_tickets
-     WHERE program_id IN (
-       SELECT p.program_id FROM lottery_programs p
-       WHERE p.program_id::text = $1
-          OR LPAD(p.program_id::text, 3, '0') = $1
-          OR p.program_code = $1
-     )
-     ORDER BY ticket_number`,
+app.get('/api/programs/:programId/verify', asyncRoute(async (request, response) => {
+  const programResult = await pool.query(
+    `SELECT p.program_id, p.program_code, p.program_name, p.total_tickets, p.seed_commitment,
+            d.draw_id, d.draw_code, d.algorithm_version, d.seed_commitment AS draw_commitment,
+            d.revealed_seed, d.result_hash, d.completed_at
+     FROM lottery_programs p
+     JOIN draws d ON d.program_id = p.program_id AND d.status = 'completed'
+     WHERE p.program_id::text = $1 OR p.program_code = $1
+     ORDER BY d.completed_at DESC
+     LIMIT 1`,
     [request.params.programId],
+  );
+  const row = programResult.rows[0];
+  if (!row) {
+    response.status(404).json({ error: 'Chương trình chưa có kết quả quay để xác minh.' });
+    return;
+  }
+
+  const [prizesResult, resultsResult] = await Promise.all([
+    pool.query(
+      `SELECT prize_id, prize_name, quantity FROM prizes WHERE program_id = $1 ORDER BY prize_id`,
+      [row.program_id],
+    ),
+    pool.query(
+      `SELECT dr.result_rank, dr.prize_id, pr.prize_name, dr.announced_number, dr.is_winner
+       FROM draw_results dr
+       LEFT JOIN prizes pr ON pr.prize_id = dr.prize_id
+       WHERE dr.draw_id = $1
+       ORDER BY dr.result_rank`,
+      [row.draw_id],
+    ),
+  ]);
+
+  const commitment: string | null = row.draw_commitment ?? row.seed_commitment ?? null;
+  const seed: string | null = row.revealed_seed ?? null;
+  const publishedEntries = resultsResult.rows.map((entry) => ({
+    rank: Number(entry.result_rank),
+    prizeId: Number(entry.prize_id),
+    prizeName: String(entry.prize_name ?? 'Giải thưởng'),
+    ticketNumber: String(entry.announced_number),
+    isWinner: Boolean(entry.is_winner),
+  }));
+
+  if (!commitment || !seed) {
+    response.json({
+      programId: row.program_id,
+      programCode: row.program_code,
+      drawCode: row.draw_code,
+      algorithm: row.algorithm_version,
+      verifiableCommitReveal: false,
+      verified: null,
+      completedAt: row.completed_at,
+      publishedResults: publishedEntries,
+    });
+    return;
+  }
+
+  const derived = deriveDeterministicDraw({
+    commitment,
+    seed,
+    totalNumbers: Number(row.total_tickets),
+    prizes: prizesResult.rows.map((prize) => ({
+      prizeId: Number(prize.prize_id),
+      prizeName: String(prize.prize_name),
+      quantity: Number(prize.quantity),
+    })),
+  });
+  const recomputedHash = computeResultHash(commitment, seed, derived);
+  const numbersMatch = derived.length === publishedEntries.length
+    && derived.every((entry, idx) =>
+      entry.prizeId === publishedEntries[idx].prizeId
+      && entry.ticketNumber === publishedEntries[idx].ticketNumber,
+    );
+  const hashMatch = !row.result_hash || row.result_hash === recomputedHash;
+
+  response.json({
+    programId: row.program_id,
+    programCode: row.program_code,
+    drawCode: row.draw_code,
+    algorithm: row.algorithm_version,
+    verifiableCommitReveal: true,
+    verified: numbersMatch && hashMatch,
+    commitment,
+    publicSeed: seed,
+    randomness: buildDrawRandomness(commitment, seed),
+    storedResultHash: row.result_hash ?? null,
+    recomputedResultHash: recomputedHash,
+    completedAt: row.completed_at,
+    publishedResults: publishedEntries,
+    recomputedResults: derived.map((entry) => ({
+      rank: entry.rank,
+      prizeId: entry.prizeId,
+      prizeName: entry.prizeName,
+      ticketNumber: entry.ticketNumber,
+    })),
+  });
+}));
+
+app.get('/api/programs/:programId/tickets', optionalAuth, asyncRoute(async (request, response) => {
+  const programLookup = await pool.query(
+    `SELECT program_id, status, created_by
+     FROM lottery_programs
+     WHERE program_id::text = $1
+        OR LPAD(program_id::text, 3, '0') = $1
+        OR program_code = $1
+     LIMIT 1`,
+    [request.params.programId],
+  );
+  const program = programLookup.rows[0];
+  if (!program) {
+    response.status(404).json({ error: 'Không tìm thấy chương trình.' });
+    return;
+  }
+  const publicStatuses = new Set(['upcoming', 'active', 'ended', 'published', 'closed', 'completed']);
+  const canViewNonPublic = request.user?.role === 'ADMIN'
+    || (request.user?.role === 'ORGANIZER' && Number(program.created_by) === request.user.userId);
+  if (!publicStatuses.has(program.status) && !canViewNonPublic) {
+    response.status(404).json({ error: 'Không tìm thấy chương trình.' });
+    return;
+  }
+
+  const userId = request.user?.userId ?? null;
+  const result = await pool.query(
+    `SELECT t.ticket_id, t.ticket_number, t.price, t.status, t.held_until,
+            CASE
+              WHEN $2::bigint IS NULL THEN FALSE
+              WHEN t.status = 'held' AND t.held_by = $2::bigint THEN TRUE
+              WHEN t.status = 'sold' AND EXISTS (
+                SELECT 1 FROM order_items oi
+                JOIN orders o ON o.order_id = oi.order_id
+                WHERE oi.ticket_id = t.ticket_id AND o.status = 'confirmed' AND o.user_id = $2::bigint
+              ) THEN TRUE
+              ELSE FALSE
+            END AS is_mine
+     FROM lottery_tickets t
+     WHERE t.program_id = $1
+     ORDER BY t.ticket_number`,
+    [program.program_id, userId],
   );
   response.json(result.rows);
 }));
 
 app.post('/api/programs/:programId/hold', requireAuth, requireBuyer, asyncRoute(async (request, response) => {
-  const numbersSchema = z.object({ ticketNumbers: z.array(z.string().min(1).max(30)).min(1).max(10) });
-  const { ticketNumbers } = numbersSchema.parse(request.body);
+  const programId = parsePositiveIntParam(request.params.programId, 'programId');
+  if (!programId) {
+    response.status(400).json({ error: 'Mã chương trình không hợp lệ.' });
+    return;
+  }
+  const numbersSchema = z.object({ ticketNumbers: z.array(z.string().trim().min(1).max(30)).min(1).max(10) });
+  const parsed = numbersSchema.parse(request.body);
+  const ticketNumbers = [...new Set(parsed.ticketNumbers)];
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -307,30 +487,73 @@ app.post('/api/programs/:programId/hold', requireAuth, requireBuyer, asyncRoute(
       response.status(403).json({ error: 'Xác minh Gmail và hoàn thiện hồ sơ trước khi chọn vé.' });
       return;
     }
+
+    const programResult = await client.query(
+      `SELECT program_id, status, start_time, end_time
+       FROM lottery_programs
+       WHERE program_id = $1`,
+      [programId],
+    );
+    const program = programResult.rows[0];
+    if (!program) {
+      await client.query('ROLLBACK');
+      response.status(404).json({ error: 'Không tìm thấy chương trình.' });
+      return;
+    }
+    const nowMs = Date.now();
+    const isStarted = !program.start_time || new Date(program.start_time).getTime() <= nowMs;
+    const isEnded = Boolean(program.end_time && new Date(program.end_time).getTime() <= nowMs);
+    if (program.status !== 'active' || !isStarted || isEnded) {
+      await client.query('ROLLBACK');
+      response.status(409).json({ error: 'Chương trình không ở trạng thái mở bán, không thể giữ vé.' });
+      return;
+    }
+
     await client.query(
       `UPDATE lottery_tickets
        SET status = 'available', held_by = NULL, held_until = NULL
        WHERE program_id = $1 AND status = 'held' AND held_until <= CURRENT_TIMESTAMP`,
-      [request.params.programId],
+      [programId],
     );
-    const tickets = await client.query(
-      `SELECT ticket_id, ticket_number, price FROM lottery_tickets
-       WHERE program_id = $1 AND ticket_number = ANY($2::varchar[]) AND status = 'available'
+
+    // Lock rows in deterministic ticket_id order to eliminate cross-transaction deadlocks
+    const locked = await client.query(
+      `SELECT ticket_id, ticket_number, price, status
+       FROM lottery_tickets
+       WHERE program_id = $1 AND ticket_number = ANY($2::varchar[])
+       ORDER BY ticket_id ASC
        FOR UPDATE`,
-      [request.params.programId, ticketNumbers],
+      [programId, ticketNumbers],
     );
-    if (tickets.rowCount !== ticketNumbers.length) {
+    const availableTickets = locked.rows.filter((row: { status: string }) => row.status === 'available');
+    if (availableTickets.length !== ticketNumbers.length) {
+      const availableSet = new Set(availableTickets.map((row: { ticket_number: string }) => row.ticket_number));
+      const takenNumbers = ticketNumbers.filter((num) => !availableSet.has(num));
       await client.query('ROLLBACK');
-      response.status(409).json({ error: 'Một hoặc nhiều số vừa được người khác giữ hoặc đã bán.' });
+      response.status(409).json({
+        error: 'Một hoặc nhiều số vừa được người khác giữ, đã bán hoặc không tồn tại.',
+        takenNumbers,
+      });
       return;
     }
+
     await client.query(
-      `UPDATE lottery_tickets SET status = 'held', held_by = $1, held_until = CURRENT_TIMESTAMP + INTERVAL '10 minutes'
+      `UPDATE lottery_tickets
+       SET status = 'held', held_by = $1, held_until = CURRENT_TIMESTAMP + INTERVAL '10 minutes'
        WHERE program_id = $2 AND ticket_number = ANY($3::varchar[])`,
-      [request.user?.userId, request.params.programId, ticketNumbers],
+      [request.user?.userId, programId, ticketNumbers],
     );
+    await writeAuditLog({
+      actorUserId: request.user?.userId,
+      action: 'HOLD_TICKET',
+      entityType: 'PROGRAM',
+      entityId: programId,
+      newData: { ticketNumbers },
+      ipAddress: request.ip,
+      userAgent: request.headers['user-agent'],
+    }, client);
     await client.query('COMMIT');
-    response.status(201).json({ tickets: tickets.rows });
+    response.status(201).json({ tickets: availableTickets });
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
@@ -340,7 +563,11 @@ app.post('/api/programs/:programId/hold', requireAuth, requireBuyer, asyncRoute(
 }));
 
 app.post('/api/orders', requireAuth, requireBuyer, asyncRoute(async (request, response) => {
-  const input = z.object({ programId: z.number().int().positive(), ticketNumbers: z.array(z.string()).min(1).max(10) }).parse(request.body);
+  const rawInput = z.object({
+    programId: z.number().int().positive(),
+    ticketNumbers: z.array(z.string().trim().min(1).max(30)).min(1).max(10),
+  }).parse(request.body);
+  const ticketNumbers = [...new Set(rawInput.ticketNumbers)];
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -364,21 +591,44 @@ app.post('/api/orders', requireAuth, requireBuyer, asyncRoute(async (request, re
       response.status(403).json({ error: 'Hãy hoàn thiện số điện thoại, địa chỉ và phương thức liên lạc trước khi mua vé.' });
       return;
     }
-    const tickets = await client.query(
-      `SELECT ticket_id, ticket_number, price FROM lottery_tickets
-       WHERE program_id = $1 AND ticket_number = ANY($2::varchar[]) AND held_by = $3
-       AND status = 'held' AND held_until > CURRENT_TIMESTAMP FOR UPDATE`,
-      [input.programId, input.ticketNumbers, request.user?.userId],
+
+    const programResult = await client.query(
+      `SELECT program_id, status, end_time FROM lottery_programs WHERE program_id = $1`,
+      [rawInput.programId],
     );
-    if (tickets.rowCount !== input.ticketNumbers.length) {
+    const program = programResult.rows[0];
+    if (!program || program.status !== 'active' || (program.end_time && new Date(program.end_time).getTime() <= Date.now())) {
       await client.query('ROLLBACK');
-      response.status(409).json({ error: 'Vé đã hết thời gian giữ. Vui lòng chọn lại.' });
+      response.status(409).json({ error: 'Chương trình đã đóng hoặc không ở trạng thái mở bán.' });
+      return;
+    }
+
+    const tickets = await client.query(
+      `SELECT t.ticket_id, t.ticket_number, t.price
+       FROM lottery_tickets t
+       WHERE t.program_id = $1
+         AND t.ticket_number = ANY($2::varchar[])
+         AND t.held_by = $3
+         AND t.status = 'held'
+         AND t.held_until > CURRENT_TIMESTAMP
+         AND NOT EXISTS (
+           SELECT 1 FROM order_items oi
+           JOIN orders o ON o.order_id = oi.order_id
+           WHERE oi.ticket_id = t.ticket_id AND o.status IN ('pending', 'confirmed')
+         )
+       ORDER BY t.ticket_id ASC
+       FOR UPDATE`,
+      [rawInput.programId, ticketNumbers, request.user?.userId],
+    );
+    if (tickets.rowCount !== ticketNumbers.length) {
+      await client.query('ROLLBACK');
+      response.status(409).json({ error: 'Vé đã hết thời gian giữ hoặc đã thuộc một đơn hàng khác. Vui lòng chọn lại.' });
       return;
     }
     const total = tickets.rows.reduce((sum: number, ticket: { price: string }) => sum + Number(ticket.price), 0);
     const order = await client.query(
       `INSERT INTO orders (user_id, order_code, total_amount, expires_at)
-       VALUES ($1, 'ORD-' || UPPER(SUBSTRING(MD5(RANDOM()::text), 1, 10)), $2, CURRENT_TIMESTAMP + INTERVAL '10 minutes')
+       VALUES ($1, 'ORD-' || UPPER(SUBSTRING(MD5(RANDOM()::text || CLOCK_TIMESTAMP()::text), 1, 10)), $2, CURRENT_TIMESTAMP + INTERVAL '10 minutes')
        RETURNING *`,
       [request.user?.userId, total],
     );
@@ -388,10 +638,19 @@ app.post('/api/orders', requireAuth, requireBuyer, asyncRoute(async (request, re
         [order.rows[0].order_id, ticket.ticket_id, ticket.price],
       );
     }
+    await writeAuditLog({
+      actorUserId: request.user?.userId,
+      action: 'CREATE_ORDER',
+      entityType: 'ORDER',
+      entityId: order.rows[0].order_code,
+      newData: { order_id: order.rows[0].order_id, program_id: rawInput.programId, ticketNumbers, total },
+      ipAddress: request.ip,
+      userAgent: request.headers['user-agent'],
+    }, client);
     const formattedTickets = tickets.rows.map((t: { ticket_id: number; ticket_number: string }) => ({
       ticketId: t.ticket_id,
       ticketNumber: t.ticket_number,
-      programId: input.programId,
+      programId: rawInput.programId,
     }));
     await client.query('COMMIT');
     response.status(201).json({
@@ -410,6 +669,11 @@ app.post('/api/orders', requireAuth, requireBuyer, asyncRoute(async (request, re
 }));
 
 app.get('/api/orders/:orderId/payment-qr', requireAuth, requireBuyer, asyncRoute(async (request, response) => {
+  const orderId = parsePositiveIntParam(request.params.orderId, 'orderId');
+  if (!orderId) {
+    response.status(400).json({ error: 'Mã đơn hàng không hợp lệ.' });
+    return;
+  }
   const result = await pool.query(
     `SELECT o.*,
             COUNT(oi.ticket_id)::int AS ticket_count,
@@ -420,7 +684,7 @@ app.get('/api/orders/:orderId/payment-qr', requireAuth, requireBuyer, asyncRoute
      JOIN lottery_programs pr ON pr.program_id = t.program_id
      WHERE o.order_id = $1 AND (o.user_id = $2 OR $3 = 'ADMIN')
      GROUP BY o.order_id, pr.program_id`,
-    [request.params.orderId, request.user?.userId, request.user?.role],
+    [orderId, request.user?.userId, request.user?.role],
   );
   const order = result.rows[0];
   if (!order) {
@@ -453,14 +717,22 @@ app.get('/api/orders/:orderId/payment-qr', requireAuth, requireBuyer, asyncRoute
 }));
 
 app.post('/api/orders/:orderId/pay', requireAuth, requireBuyer, asyncRoute(async (request, response) => {
+  const orderId = parsePositiveIntParam(request.params.orderId, 'orderId');
+  if (!orderId) {
+    response.status(400).json({ error: 'Mã đơn hàng không hợp lệ.' });
+    return;
+  }
+
   const idempotencyKey = (
     request.headers['idempotency-key'] ||
     request.headers['x-idempotency-key'] ||
     request.body?.idempotencyKey ||
     ''
-  ).toString().trim();
+  ).toString().trim().slice(0, 120);
 
-  const paymentMethod = request.body?.paymentMethod || 'qr_simulation';
+  const paymentMethod = typeof request.body?.paymentMethod === 'string' && request.body.paymentMethod.trim()
+    ? request.body.paymentMethod.trim().slice(0, 30)
+    : 'qr_simulation';
   const client = await pool.connect();
 
   try {
@@ -479,12 +751,12 @@ app.post('/api/orders/:orderId/pay', requireAuth, requireBuyer, asyncRoute(async
     }
 
     await client.query('BEGIN');
+    // 2. Khóa đơn hàng ở mọi trạng thái để xử lý idempotent replay & hết hạn chính xác
     const orderResult = await client.query(
       `SELECT * FROM orders
-       WHERE order_id = $1 AND user_id = $2 AND status = 'pending'
-         AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP)
+       WHERE order_id = $1 AND user_id = $2
        FOR UPDATE`,
-      [request.params.orderId, request.user?.userId],
+      [orderId, request.user?.userId],
     );
     const order = orderResult.rows[0];
     if (!order) {
@@ -499,7 +771,6 @@ app.post('/api/orders/:orderId/pay', requireAuth, requireBuyer, asyncRoute(async
         `SELECT * FROM payments WHERE order_id = $1 AND status = 'success' ORDER BY payment_id DESC LIMIT 1`,
         [order.order_id],
       );
-      await client.query('COMMIT');
       const responsePayload = {
         order: { ...order, status: 'confirmed' },
         payment: existingPayment.rows[0] ?? null,
@@ -507,13 +778,14 @@ app.post('/api/orders/:orderId/pay', requireAuth, requireBuyer, asyncRoute(async
         message: 'Đơn hàng đã được thanh toán thành công trước đó (Idempotent replay).',
       };
       if (idempotencyKey) {
-        await pool.query(
+        await client.query(
           `INSERT INTO idempotency_records (idempotency_key, user_id, endpoint, order_id, response_code, response_body)
            VALUES ($1, $2, '/orders/pay', $3, 200, $4)
            ON CONFLICT (idempotency_key) DO NOTHING`,
           [idempotencyKey, request.user?.userId, order.order_id, JSON.stringify(responsePayload)],
         );
       }
+      await client.query('COMMIT');
       response.setHeader('X-Idempotent-Replayed', 'true');
       response.json(responsePayload);
       return;
@@ -541,7 +813,30 @@ app.post('/api/orders/:orderId/pay', requireAuth, requireBuyer, asyncRoute(async
       return;
     }
 
-    // 4. Cập nhật trạng thái vé sang 'sold'
+    // 4. Xác nhận vé vẫn đang được chính người dùng này giữ trước khi chuyển sang 'sold'
+    const heldCheck = await client.query(
+      `SELECT t.ticket_id
+       FROM order_items oi
+       JOIN lottery_tickets t ON t.ticket_id = oi.ticket_id
+       WHERE oi.order_id = $1 AND t.status = 'held' AND t.held_by = $2
+       ORDER BY t.ticket_id ASC
+       FOR UPDATE`,
+      [order.order_id, request.user?.userId],
+    );
+    const totalOrderItems = await client.query(
+      `SELECT COUNT(*)::int AS count FROM order_items WHERE order_id = $1`,
+      [order.order_id],
+    );
+    if (heldCheck.rowCount !== totalOrderItems.rows[0].count) {
+      await client.query(
+        `UPDATE orders SET status = 'expired', updated_at = CURRENT_TIMESTAMP WHERE order_id = $1`,
+        [order.order_id],
+      );
+      await client.query('COMMIT');
+      response.status(409).json({ error: 'Một số vé trong đơn hàng đã hết hạn giữ. Vui lòng tạo đơn mới.' });
+      return;
+    }
+
     await client.query(
       `UPDATE lottery_tickets t SET status = 'sold', held_by = NULL, held_until = NULL
        FROM order_items oi WHERE oi.order_id = $1 AND oi.ticket_id = t.ticket_id`,
@@ -549,7 +844,7 @@ app.post('/api/orders/:orderId/pay', requireAuth, requireBuyer, asyncRoute(async
     );
 
     // 5. Tạo mã giao dịch và ghi nhận thanh toán
-    const paymentCode = 'PAY-' + Date.now().toString(36).toUpperCase() + '-' + Math.floor(Math.random() * 1000).toString().padStart(3, '0');
+    const paymentCode = 'PAY-' + Date.now().toString(36).toUpperCase() + '-' + Math.floor(Math.random() * 10000).toString().padStart(4, '0');
     const transactionRef = 'TXN-QR-' + Date.now() + '-' + Math.floor(Math.random() * 10000).toString().padStart(4, '0');
     const qrUrl = `https://img.vietqr.io/image/MB-999988886666-compact2.png?amount=${Number(order.total_amount)}&addInfo=${encodeURIComponent('LUCKYDRAW ' + order.order_code)}&accountName=${encodeURIComponent('LUCKYDRAW LOTTERY PORTAL')}`;
 
@@ -572,7 +867,7 @@ app.post('/api/orders/:orderId/pay', requireAuth, requireBuyer, asyncRoute(async
           bank: 'MBBank',
           accountNumber: '999988886666',
           transferContent: `LUCKYDRAW ${order.order_code}`,
-          paidVia: 'QR_SIMULATION',
+          paidVia: paymentMethod.toUpperCase(),
           clientIp: request.ip,
           userAgent: request.headers['user-agent'],
         }),
@@ -587,43 +882,35 @@ app.post('/api/orders/:orderId/pay', requireAuth, requireBuyer, asyncRoute(async
     );
     const updatedOrder = updatedOrderResult.rows[0];
 
-    // 6. Ghi log giao dịch chi tiết vào audit_logs
-    const rawIp = request.ip || request.socket.remoteAddress || '127.0.0.1';
-    const ipAddress = /^([0-9]{1,3}\.){3}[0-9]{1,3}$/.test(rawIp) ? rawIp : '127.0.0.1';
-
-    await client.query(
-      `INSERT INTO audit_logs (
-         actor_user_id, action, entity_type, entity_id, old_data, new_data, ip_address, user_agent
-       )
-       VALUES ($1, $2, 'PAYMENT', $3, $4, $5, $6::inet, $7)`,
-      [
-        request.user?.userId,
-        'PAYMENT_QR_SIMULATION_SUCCESS',
-        payment.payment_code,
-        JSON.stringify({ order_id: order.order_id, status: order.status }),
-        JSON.stringify({
-          order_id: order.order_id,
-          order_code: order.order_code,
-          payment_id: payment.payment_id,
-          payment_code: payment.payment_code,
-          amount: Number(payment.amount),
-          payment_method: payment.payment_method,
-          transaction_reference: payment.transaction_reference,
-          idempotency_key: idempotencyKey || null,
-          is_simulated: true,
-          paid_at: payment.paid_at,
-        }),
-        ipAddress,
-        request.headers['user-agent'] ?? 'unknown',
-      ],
-    );
+    // 6. Ghi log giao dịch chi tiết (hash-chained) vào audit_logs
+    await writeAuditLog({
+      actorUserId: request.user?.userId,
+      action: 'PAYMENT_QR_SIMULATION_SUCCESS',
+      entityType: 'PAYMENT',
+      entityId: payment.payment_code,
+      oldData: { order_id: order.order_id, status: order.status },
+      newData: {
+        order_id: order.order_id,
+        order_code: order.order_code,
+        payment_id: payment.payment_id,
+        payment_code: payment.payment_code,
+        amount: Number(payment.amount),
+        payment_method: payment.payment_method,
+        transaction_reference: payment.transaction_reference,
+        idempotency_key: idempotencyKey || null,
+        is_simulated: true,
+        paid_at: payment.paid_at,
+      },
+      ipAddress: request.ip,
+      userAgent: request.headers['user-agent'],
+    }, client);
 
     // 7. Lưu Idempotency Record
     const responsePayload = {
       order: updatedOrder,
       payment,
       replayed: false,
-      message: 'Thanh toán QR mô phỏng thành công.',
+      message: 'Thanh toán mô phỏng thành công.',
     };
 
     if (idempotencyKey) {
@@ -637,8 +924,27 @@ app.post('/api/orders/:orderId/pay', requireAuth, requireBuyer, asyncRoute(async
 
     await client.query('COMMIT');
     response.status(200).json(responsePayload);
-  } catch (error) {
+  } catch (error: unknown) {
     await client.query('ROLLBACK');
+    // Race condition when two identical Idempotency-Keys hit simultaneously
+    if (
+      idempotencyKey
+      && typeof error === 'object'
+      && error !== null
+      && 'code' in error
+      && error.code === '23505'
+    ) {
+      const replay = await pool.query(
+        `SELECT response_code, response_body FROM idempotency_records
+         WHERE idempotency_key = $1 AND user_id = $2`,
+        [idempotencyKey, request.user?.userId],
+      );
+      if (replay.rows[0]) {
+        response.setHeader('X-Idempotent-Replayed', 'true');
+        response.status(replay.rows[0].response_code).json(replay.rows[0].response_body);
+        return;
+      }
+    }
     throw error;
   } finally {
     client.release();
@@ -662,6 +968,11 @@ app.get('/api/me/payments', requireAuth, requireBuyer, asyncRoute(async (request
 }));
 
 app.post('/api/orders/:orderId/cancel', requireAuth, requireBuyer, asyncRoute(async (request, response) => {
+  const orderId = parsePositiveIntParam(request.params.orderId, 'orderId');
+  if (!orderId) {
+    response.status(400).json({ error: 'Mã đơn hàng không hợp lệ.' });
+    return;
+  }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -669,7 +980,7 @@ app.post('/api/orders/:orderId/cancel', requireAuth, requireBuyer, asyncRoute(as
       `UPDATE orders SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP
        WHERE order_id = $1 AND user_id = $2 AND status = 'pending'
        RETURNING *`,
-      [request.params.orderId, request.user?.userId],
+      [orderId, request.user?.userId],
     );
     if (!order.rows[0]) {
       await client.query('ROLLBACK');
@@ -680,8 +991,17 @@ app.post('/api/orders/:orderId/cancel', requireAuth, requireBuyer, asyncRoute(as
       `UPDATE lottery_tickets t SET status = 'available', held_by = NULL, held_until = NULL
        FROM order_items oi
        WHERE oi.order_id = $1 AND oi.ticket_id = t.ticket_id AND t.status = 'held'`,
-      [request.params.orderId],
+      [orderId],
     );
+    await writeAuditLog({
+      actorUserId: request.user?.userId,
+      action: 'CANCEL_ORDER',
+      entityType: 'ORDER',
+      entityId: order.rows[0].order_code,
+      newData: { order_id: orderId, status: 'cancelled' },
+      ipAddress: request.ip,
+      userAgent: request.headers['user-agent'],
+    }, client);
     await client.query('COMMIT');
     response.json({ order: order.rows[0] });
   } catch (error) {
@@ -707,14 +1027,14 @@ app.get('/api/me/orders', requireAuth, requireBuyer, asyncRoute(async (request, 
 
 app.get('/api/me/prizes', requireAuth, requireBuyer, asyncRoute(async (request, response) => {
   const result = await pool.query(
-    `SELECT w.winner_id, w.claim_status, w.won_at, w.claimed_at,
+    `SELECT w.winner_id, w.claim_status, w.won_at, w.claimed_at, w.awarded_at,
             t.ticket_number, o.order_code, p.program_id, p.program_name,
             pr.prize_name, pr.estimated_value AS prize_value
      FROM winners w
      JOIN draw_results dr ON dr.result_id = w.result_id
      JOIN lottery_tickets t ON t.ticket_id = dr.ticket_id
      JOIN order_items oi ON oi.ticket_id = t.ticket_id
-     JOIN orders o ON o.order_id = oi.order_id
+     JOIN orders o ON o.order_id = oi.order_id AND o.status = 'confirmed'
      JOIN lottery_programs p ON p.program_id = t.program_id
      JOIN prizes pr ON pr.prize_id = dr.prize_id
      WHERE w.user_id = $1
@@ -726,11 +1046,12 @@ app.get('/api/me/prizes', requireAuth, requireBuyer, asyncRoute(async (request, 
 
 app.get('/api/results', asyncRoute(async (_request, response) => {
   const result = await pool.query(
-    `SELECT d.draw_id, d.draw_code, d.completed_at, d.seed_commitment, d.revealed_seed, p.program_id, p.program_name,
-           jsonb_agg(jsonb_build_object(
-             'ticketNumber', dr.announced_number, 'prizeName', pr.prize_name,
-             'rank', dr.result_rank, 'isWinner', dr.is_winner
-           ) ORDER BY dr.result_rank) AS results
+    `SELECT d.draw_id, d.draw_code, d.completed_at, d.seed_commitment, d.revealed_seed,
+            d.result_hash, d.algorithm_version, p.program_id, p.program_name,
+            jsonb_agg(jsonb_build_object(
+              'ticketNumber', dr.announced_number, 'prizeName', pr.prize_name,
+              'rank', dr.result_rank, 'isWinner', dr.is_winner
+            ) ORDER BY dr.result_rank) AS results
      FROM draws d JOIN lottery_programs p ON p.program_id = d.program_id
      JOIN draw_results dr ON dr.draw_id = d.draw_id
      LEFT JOIN prizes pr ON pr.prize_id = dr.prize_id
@@ -742,14 +1063,12 @@ app.get('/api/results', asyncRoute(async (_request, response) => {
 app.get('/api/organizer/programs', requireAuth, requireProgramManager, asyncRoute(async (request, response) => {
   await syncProgramStatuses();
   const result = await pool.query(
-    `SELECT p.*,
+    `SELECT ${PROGRAM_ENRICHED_SELECT},
             (SELECT operator_user_id FROM program_draw_operators
-             WHERE program_id = p.program_id ORDER BY assignment_id DESC LIMIT 1) AS assigned_operator_id,
-            COUNT(t.ticket_id) FILTER (WHERE t.status IN ('held', 'sold'))::int AS reserved_tickets
+             WHERE program_id = p.program_id ORDER BY assignment_id DESC LIMIT 1) AS assigned_operator_id
      FROM lottery_programs p
-     LEFT JOIN lottery_tickets t ON t.program_id = p.program_id
      WHERE $1 = 'ADMIN' OR p.created_by = $2
-     GROUP BY p.program_id ORDER BY p.created_at DESC`,
+     ORDER BY p.created_at DESC`,
     [request.user?.role, request.user?.userId],
   );
   response.json(result.rows);
@@ -760,11 +1079,11 @@ app.get('/api/organizer/stats', requireAuth, requireProgramManager, asyncRoute(a
   const params = request.user?.role === 'ADMIN' ? [] : [request.user?.userId];
   const programs = await pool.query(
     `SELECT p.program_id, p.program_code, p.program_name, p.total_tickets,
-            COUNT(t.ticket_id) FILTER (WHERE t.status = 'sold')::int AS sold_tickets,
-            COUNT(t.ticket_id) FILTER (WHERE t.status IN ('available', 'held'))::int AS remaining_tickets,
+            COUNT(DISTINCT t.ticket_id) FILTER (WHERE t.status = 'sold')::int AS sold_tickets,
+            COUNT(DISTINCT t.ticket_id) FILTER (WHERE t.status IN ('available', 'held'))::int AS remaining_tickets,
             COUNT(DISTINCT o.order_id) FILTER (WHERE o.status = 'confirmed')::int AS successful_orders,
             COUNT(DISTINCT o.order_id) FILTER (WHERE o.status IN ('cancelled', 'expired', 'refunded'))::int AS failed_orders,
-            COALESCE(SUM(o.total_amount) FILTER (WHERE o.status = 'confirmed'), 0) AS revenue
+            COALESCE(SUM(oi.unit_price) FILTER (WHERE o.status = 'confirmed'), 0) AS revenue
      FROM lottery_programs p
      LEFT JOIN lottery_tickets t ON t.program_id = p.program_id
      LEFT JOIN order_items oi ON oi.ticket_id = t.ticket_id
@@ -787,37 +1106,57 @@ app.get('/api/organizer/stats', requireAuth, requireProgramManager, asyncRoute(a
 }));
 
 app.post('/api/organizer/programs/:programId/submit', requireAuth, requireProgramManager, asyncRoute(async (request, response) => {
+  const programId = parsePositiveIntParam(request.params.programId);
+  if (!programId) {
+    response.status(400).json({ error: 'Mã chương trình không hợp lệ.' });
+    return;
+  }
   const result = await pool.query(
     `UPDATE lottery_programs
      SET status = 'pending_review', rejection_reason = NULL, updated_at = CURRENT_TIMESTAMP
-     WHERE program_id = $1 AND created_by = $2 AND status IN ('draft', 'rejected')
+     WHERE program_id = $1 AND ($2 = 'ADMIN' OR created_by = $3) AND status IN ('draft', 'rejected')
      RETURNING *`,
-    [request.params.programId, request.user?.userId],
+    [programId, request.user?.role, request.user?.userId],
   );
   if (!result.rows[0]) {
     response.status(409).json({ error: 'Chỉ bản nháp hoặc chương trình bị từ chối mới được gửi duyệt.' });
     return;
   }
-  await pool.query(
-    `INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, new_data)
-     VALUES ($1, 'SUBMIT_REVIEW', 'PROGRAM', $2, jsonb_build_object('status', 'pending_review'))`,
-    [request.user?.userId, request.params.programId],
-  );
+  await writeAuditLog({
+    actorUserId: request.user?.userId,
+    action: 'SUBMIT_REVIEW',
+    entityType: 'PROGRAM',
+    entityId: programId,
+    newData: { status: 'pending_review' },
+    ipAddress: request.ip,
+    userAgent: request.headers['user-agent'],
+  });
   response.json(result.rows[0]);
 }));
 
 app.get('/api/organizer/programs/:programId/tickets', requireAuth, requireProgramManager, asyncRoute(async (request, response) => {
+  const programId = parsePositiveIntParam(request.params.programId);
+  if (!programId) {
+    response.status(400).json({ error: 'Mã chương trình không hợp lệ.' });
+    return;
+  }
   const result = await pool.query(
     `SELECT t.ticket_id, t.ticket_number, t.price, t.status, t.held_until,
-            u.username, u.full_name, o.order_code
+            u.username, u.full_name, lo.order_code
      FROM lottery_tickets t
      JOIN lottery_programs p ON p.program_id = t.program_id
-     LEFT JOIN users u ON u.user_id = t.held_by
-     LEFT JOIN order_items oi ON oi.ticket_id = t.ticket_id
-     LEFT JOIN orders o ON o.order_id = oi.order_id
+     LEFT JOIN LATERAL (
+       SELECT o.order_code, o.user_id
+       FROM order_items oi
+       JOIN orders o ON o.order_id = oi.order_id
+       WHERE oi.ticket_id = t.ticket_id AND o.status IN ('confirmed', 'pending')
+       ORDER BY CASE WHEN o.status = 'confirmed' THEN 0 ELSE 1 END, o.created_at DESC
+       LIMIT 1
+     ) lo ON TRUE
+     LEFT JOIN users u ON u.user_id = COALESCE(lo.user_id, t.held_by)
      WHERE t.program_id = $1 AND ($2 = 'ADMIN' OR p.created_by = $3)
      ORDER BY t.ticket_number`,
-    [request.params.programId, request.user?.role, request.user?.userId],
+    [programId, request.user?.role, request.user?.userId],
   );
   response.json(result.rows);
 }));
@@ -825,26 +1164,49 @@ app.get('/api/organizer/programs/:programId/tickets', requireAuth, requireProgra
 app.get('/api/organizer/orders', requireAuth, requireProgramManager, asyncRoute(async (request, response) => {
   const result = await pool.query(
     `SELECT o.order_id, o.order_code, o.status, o.total_amount, o.created_at,
+            u.username, u.full_name,
             p.program_id, p.program_name,
             COUNT(oi.ticket_id)::int AS ticket_count
      FROM orders o
+     JOIN users u ON u.user_id = o.user_id
      JOIN order_items oi ON oi.order_id = o.order_id
      JOIN lottery_tickets t ON t.ticket_id = oi.ticket_id
      JOIN lottery_programs p ON p.program_id = t.program_id
      WHERE $1 = 'ADMIN' OR p.created_by = $2
-     GROUP BY o.order_id, p.program_id
+     GROUP BY o.order_id, u.user_id, p.program_id
      ORDER BY o.created_at DESC LIMIT 100`,
     [request.user?.role, request.user?.userId],
   );
   response.json(result.rows);
 }));
 
-app.get('/api/operator/programs', requireAuth, requireDrawOperator, asyncRoute(async (request, response) => {
+app.get('/api/organizer/audit', requireAuth, requireProgramManager, asyncRoute(async (request, response) => {
   const result = await pool.query(
-    `SELECT p.*, COUNT(t.ticket_id) FILTER (WHERE t.status = 'sold')::int AS sold_tickets,
+    `SELECT al.audit_id, al.action, al.entity_type, al.entity_id, al.new_data, al.created_at,
+            COALESCE(u.username, 'system') AS username, u.full_name AS actor_name
+     FROM audit_logs al
+     LEFT JOIN users u ON u.user_id = al.actor_user_id
+     WHERE $1 = 'ADMIN'
+        OR al.actor_user_id = $2
+        OR (al.entity_type = 'PROGRAM' AND EXISTS (
+          SELECT 1 FROM lottery_programs p
+          WHERE p.program_id::text = al.entity_id AND p.created_by = $2
+        ))
+     ORDER BY al.created_at DESC
+     LIMIT 200`,
+    [request.user?.role, request.user?.userId],
+  );
+  response.json(result.rows);
+}));
+
+app.get('/api/operator/programs', requireAuth, requireDrawOperator, asyncRoute(async (request, response) => {
+  await syncProgramStatuses();
+  const result = await pool.query(
+    `SELECT p.*,
+            COUNT(DISTINCT t.ticket_id) FILTER (WHERE t.status = 'sold')::int AS sold_tickets,
             d.draw_id, d.status AS draw_status
-     FROM program_draw_operators a
-     JOIN lottery_programs p ON p.program_id = a.program_id
+     FROM lottery_programs p
+     LEFT JOIN program_draw_operators a ON a.program_id = p.program_id
      LEFT JOIN lottery_tickets t ON t.program_id = p.program_id
      LEFT JOIN draws d ON d.program_id = p.program_id
      WHERE $1 = 'ADMIN' OR a.operator_user_id = $2
@@ -856,6 +1218,12 @@ app.get('/api/operator/programs', requireAuth, requireDrawOperator, asyncRoute(a
 }));
 
 app.get('/api/operator/programs/:programId/overview', requireAuth, requireDrawOperator, asyncRoute(async (request, response) => {
+  const programId = parsePositiveIntParam(request.params.programId);
+  if (!programId) {
+    response.status(400).json({ error: 'Mã chương trình không hợp lệ.' });
+    return;
+  }
+  await syncProgramStatuses();
   const result = await pool.query(
     `SELECT p.program_id, p.program_code, p.program_name, p.description, p.rules,
             p.ticket_price, p.total_tickets, p.start_time, p.end_time, p.draw_time, p.status,
@@ -868,7 +1236,7 @@ app.get('/api/operator/programs/:programId/overview', requireAuth, requireDrawOp
               JOIN order_items oi ON oi.ticket_id = t.ticket_id
               JOIN orders o ON o.order_id = oi.order_id AND o.status = 'confirmed'
               WHERE t.program_id = p.program_id AND t.status = 'sold'), 0)::int AS eligible_ticket_count,
-            COALESCE((SELECT COUNT(*) FROM orders o
+            COALESCE((SELECT COUNT(DISTINCT o.order_id) FROM orders o
               JOIN order_items oi ON oi.order_id = o.order_id
               JOIN lottery_tickets t ON t.ticket_id = oi.ticket_id
               WHERE t.program_id = p.program_id AND o.status = 'pending'
@@ -876,11 +1244,11 @@ app.get('/api/operator/programs/:programId/overview', requireAuth, requireDrawOp
             EXISTS (SELECT 1 FROM draws d WHERE d.program_id = p.program_id AND d.status = 'completed') AS already_drawn
      FROM lottery_programs p
      WHERE p.program_id = $1
-       AND EXISTS (
+       AND ($2 = 'ADMIN' OR EXISTS (
          SELECT 1 FROM program_draw_operators a
-         WHERE a.program_id = p.program_id AND a.operator_user_id = $2
-       )`,
-    [request.params.programId, request.user?.userId],
+         WHERE a.program_id = p.program_id AND a.operator_user_id = $3
+       ))`,
+    [programId, request.user?.role, request.user?.userId],
   );
   if (!result.rows[0]) {
     response.status(404).json({ error: 'Không tìm thấy chương trình được phân công.' });
@@ -901,15 +1269,23 @@ app.get('/api/operator/programs/:programId/overview', requireAuth, requireDrawOp
 }));
 
 app.get('/api/operator/programs/:programId/tickets/:ticketNumber/winner', requireAuth, requireDrawOperator, asyncRoute(async (request, response) => {
+  const programId = parsePositiveIntParam(request.params.programId);
+  if (!programId) {
+    response.status(400).json({ error: 'Mã chương trình không hợp lệ.' });
+    return;
+  }
   const ticketNumberParam = request.params.ticketNumber;
   const requestedNumber = Array.isArray(ticketNumberParam) ? ticketNumberParam[0] : ticketNumberParam;
   const ticketNumber = z.string().min(1).max(30).regex(/^\d+$/).parse(requestedNumber);
   const assignment = await pool.query(
     `SELECT p.total_tickets
      FROM lottery_programs p
-     JOIN program_draw_operators a ON a.program_id = p.program_id
-     WHERE p.program_id = $1 AND a.operator_user_id = $2`,
-    [request.params.programId, request.user?.userId],
+     WHERE p.program_id = $1
+       AND ($2 = 'ADMIN' OR EXISTS (
+         SELECT 1 FROM program_draw_operators a
+         WHERE a.program_id = p.program_id AND a.operator_user_id = $3
+       ))`,
+    [programId, request.user?.role, request.user?.userId],
   );
   if (!assignment.rows[0]) {
     response.status(404).json({ error: 'Không tìm thấy chương trình được phân công.' });
@@ -928,7 +1304,7 @@ app.get('/api/operator/programs/:programId/tickets/:ticketNumber/winner', requir
      JOIN users u ON u.user_id = o.user_id
      WHERE t.program_id = $1 AND t.ticket_number = $2 AND t.status = 'sold'
      LIMIT 1`,
-    [request.params.programId, announcedNumber],
+    [programId, announcedNumber],
   );
   if (!result.rows[0]) {
     response.json({ ticket_number: announcedNumber, matched: false });
@@ -938,10 +1314,19 @@ app.get('/api/operator/programs/:programId/tickets/:ticketNumber/winner', requir
 }));
 
 app.get('/api/operator/programs/:programId/results', requireAuth, requireDrawOperator, asyncRoute(async (request, response) => {
+  const programId = parsePositiveIntParam(request.params.programId);
+  if (!programId) {
+    response.status(400).json({ error: 'Mã chương trình không hợp lệ.' });
+    return;
+  }
   const assignment = await pool.query(
-    `SELECT 1 FROM program_draw_operators
-     WHERE program_id = $1 AND operator_user_id = $2`,
-    [request.params.programId, request.user?.userId],
+    `SELECT 1 FROM lottery_programs p
+     WHERE p.program_id = $1
+       AND ($2 = 'ADMIN' OR EXISTS (
+         SELECT 1 FROM program_draw_operators a
+         WHERE a.program_id = p.program_id AND a.operator_user_id = $3
+       ))`,
+    [programId, request.user?.role, request.user?.userId],
   );
   if (!assignment.rows[0]) {
     response.status(404).json({ error: 'Không tìm thấy chương trình được phân công.' });
@@ -952,27 +1337,33 @@ app.get('/api/operator/programs/:programId/results', requireAuth, requireDrawOpe
             pr.prize_id, pr.prize_name,
             w.winner_id, w.claim_status,
             u.full_name AS winner_name, u.email AS winner_email, u.phone AS winner_phone,
-            o.order_code
+            lo.order_code
      FROM draws d
      JOIN draw_results dr ON dr.draw_id = d.draw_id
      LEFT JOIN prizes pr ON pr.prize_id = dr.prize_id
      LEFT JOIN lottery_tickets t ON t.ticket_id = dr.ticket_id
-     LEFT JOIN order_items oi ON oi.ticket_id = t.ticket_id
-     LEFT JOIN orders o ON o.order_id = oi.order_id
+     LEFT JOIN LATERAL (
+       SELECT o.order_code
+       FROM order_items oi
+       JOIN orders o ON o.order_id = oi.order_id AND o.status = 'confirmed'
+       WHERE oi.ticket_id = t.ticket_id
+       LIMIT 1
+     ) lo ON TRUE
      LEFT JOIN winners w ON w.result_id = dr.result_id
      LEFT JOIN users u ON u.user_id = w.user_id
      WHERE d.program_id = $1 AND d.status = 'completed'
-       AND EXISTS (
-         SELECT 1 FROM program_draw_operators a
-         WHERE a.program_id = d.program_id AND a.operator_user_id = $2
-       )
      ORDER BY dr.result_rank`,
-    [request.params.programId, request.user?.userId],
+    [programId],
   );
   response.json(result.rows);
 }));
 
 app.post('/api/operator/programs/:programId/results', requireAuth, requireDrawOperator, asyncRoute(async (request, response) => {
+  const programId = parsePositiveIntParam(request.params.programId);
+  if (!programId) {
+    response.status(400).json({ error: 'Mã chương trình không hợp lệ.' });
+    return;
+  }
   const input = z.object({
     entries: z.array(z.object({
       prizeId: z.number().int().positive(),
@@ -991,23 +1382,30 @@ app.post('/api/operator/programs/:programId/results', requireAuth, requireDrawOp
        WHERE p.program_id = $1
          AND (p.status IN ('ended', 'closed')
            OR (p.end_time IS NOT NULL AND p.end_time <= CURRENT_TIMESTAMP))
-         AND EXISTS (
+         AND ($2 = 'ADMIN' OR EXISTS (
            SELECT 1 FROM program_draw_operators a
-           WHERE a.program_id = p.program_id AND a.operator_user_id = $2
-         )
+           WHERE a.program_id = p.program_id AND a.operator_user_id = $3
+         ))
        FOR UPDATE`,
-      [request.params.programId, request.user?.userId],
+      [programId, request.user?.role, request.user?.userId],
     );
     if (!program.rows[0]) {
       await client.query('ROLLBACK');
       response.status(404).json({ error: 'Không tìm thấy chương trình đã kết thúc được phân công.' });
       return;
     }
-    const numberLength = String(program.rows[0].total_tickets).length;
+    const totalTickets = Number(program.rows[0].total_tickets);
+    const numberLength = String(totalTickets).length;
     const entries = input.entries.map((entry) => ({
       ...entry,
+      numericValue: Number.parseInt(entry.announcedNumber, 10),
       announcedNumber: entry.announcedNumber.padStart(numberLength, '0'),
     }));
+    if (entries.some((entry) => entry.numericValue < 1 || entry.numericValue > totalTickets)) {
+      await client.query('ROLLBACK');
+      response.status(400).json({ error: `Số trúng thưởng phải nằm trong dải từ 1 đến ${totalTickets}.` });
+      return;
+    }
     if (new Set(entries.map((entry) => entry.announcedNumber)).size !== entries.length) {
       await client.query('ROLLBACK');
       response.status(400).json({ error: 'Mỗi số trúng thưởng chỉ được nhập cho một giải.' });
@@ -1016,7 +1414,7 @@ app.post('/api/operator/programs/:programId/results', requireAuth, requireDrawOp
 
     const existing = await client.query(
       `SELECT 1 FROM draws WHERE program_id = $1 AND status = 'completed' LIMIT 1`,
-      [request.params.programId],
+      [programId],
     );
     if (existing.rowCount) {
       await client.query('ROLLBACK');
@@ -1031,7 +1429,7 @@ app.post('/api/operator/programs/:programId/results', requireAuth, requireDrawOp
        WHERE t.program_id = $1 AND o.status = 'pending'
          AND (o.expires_at IS NULL OR o.expires_at > CURRENT_TIMESTAMP)
        LIMIT 1`,
-      [request.params.programId],
+      [programId],
     );
     if (pending.rowCount) {
       await client.query('ROLLBACK');
@@ -1041,7 +1439,7 @@ app.post('/api/operator/programs/:programId/results', requireAuth, requireDrawOp
 
     const prizes = await client.query(
       `SELECT prize_id, quantity FROM prizes WHERE program_id = $1 ORDER BY prize_id`,
-      [request.params.programId],
+      [programId],
     );
     const expectedCount = prizes.rows.reduce((sum, prize) => sum + Number(prize.quantity), 0);
     if (expectedCount !== entries.length) {
@@ -1067,16 +1465,21 @@ app.post('/api/operator/programs/:programId/results', requireAuth, requireDrawOp
        JOIN order_items oi ON oi.ticket_id = t.ticket_id
        JOIN orders o ON o.order_id = oi.order_id AND o.status = 'confirmed'
        WHERE t.program_id = $1 AND t.ticket_number = ANY($2::varchar[]) AND t.status = 'sold'`,
-      [request.params.programId, announcedNumbers],
+      [programId, announcedNumbers],
     );
 
     const draw = await client.query(
       `INSERT INTO draws (program_id, executed_by, draw_code, status, algorithm_version, started_at, completed_at)
        VALUES ($1, $2, 'BROADCAST-' || UPPER(SUBSTRING(MD5(RANDOM()::text), 1, 12)), 'completed', 'Broadcast number matching', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
        RETURNING draw_id, draw_code`,
-      [request.params.programId, request.user?.userId],
+      [programId, request.user?.userId],
     );
-    const ticketByNumber = new Map(tickets.rows.map((ticket) => [ticket.ticket_number, ticket]));
+    const ticketByNumber = new Map<string, { ticket_id: number; ticket_number: string; user_id: number }>(
+      tickets.rows.map((ticket: { ticket_id: number; ticket_number: string; user_id: number }) => [
+        String(ticket.ticket_number),
+        ticket,
+      ] as const),
+    );
     for (const [index, entry] of entries.entries()) {
       const ticket = ticketByNumber.get(entry.announcedNumber);
       const result = await client.query(
@@ -1085,7 +1488,7 @@ app.post('/api/operator/programs/:programId/results', requireAuth, requireDrawOp
          RETURNING result_id`,
         [
           draw.rows[0].draw_id,
-          request.params.programId,
+          programId,
           ticket?.ticket_id ?? null,
           entry.prizeId,
           entry.announcedNumber,
@@ -1104,20 +1507,21 @@ app.post('/api/operator/programs/:programId/results', requireAuth, requireDrawOp
     }
     await client.query(
       `UPDATE lottery_programs SET status = 'completed', updated_at = CURRENT_TIMESTAMP WHERE program_id = $1`,
-      [request.params.programId],
+      [programId],
     );
-    await client.query(
-      `INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, new_data)
-       VALUES ($1, 'WINNERS_ENTERED_MANUALLY', 'PROGRAM', $2,
-         jsonb_build_object('drawId', $3::bigint, 'winnerCount', $4::integer, 'noWinnerCount', $5::integer))`,
-      [
-        request.user?.userId,
-        request.params.programId,
-        draw.rows[0].draw_id,
-        tickets.rowCount ?? 0,
-        entries.length - (tickets.rowCount ?? 0),
-      ],
-    );
+    await writeAuditLog({
+      actorUserId: request.user?.userId,
+      action: 'WINNERS_ENTERED_MANUALLY',
+      entityType: 'PROGRAM',
+      entityId: programId,
+      newData: {
+        drawId: draw.rows[0].draw_id,
+        winnerCount: tickets.rowCount ?? 0,
+        noWinnerCount: entries.length - (tickets.rowCount ?? 0),
+      },
+      ipAddress: request.ip,
+      userAgent: request.headers['user-agent'],
+    }, client);
     await client.query('COMMIT');
     response.status(201).json({
       draw_id: draw.rows[0].draw_id,
@@ -1135,53 +1539,92 @@ app.post('/api/operator/programs/:programId/results', requireAuth, requireDrawOp
 }));
 
 app.get('/api/operator/stats', requireAuth, requireDrawOperator, asyncRoute(async (request, response) => {
-  const result = await pool.query(
-    `SELECT
-       COUNT(DISTINCT a.program_id)::int AS assigned,
-       COUNT(DISTINCT d.program_id) FILTER (WHERE d.status = 'completed')::int AS drawn,
-       COUNT(DISTINCT a.program_id) FILTER (WHERE d.draw_id IS NULL OR d.status <> 'completed')::int AS waiting,
-       COUNT(w.winner_id)::int AS prizes,
-       COUNT(w.winner_id) FILTER (WHERE w.claim_status = 'awarded')::int AS awarded,
-       COUNT(w.winner_id) FILTER (WHERE w.claim_status IN ('pending', 'contacted', 'verified'))::int AS pending,
-       COUNT(w.winner_id) FILTER (WHERE w.claim_status = 'processing')::int AS processing
-     FROM program_draw_operators a
-     LEFT JOIN draws d ON d.program_id = a.program_id
-     LEFT JOIN draw_results dr ON dr.draw_id = d.draw_id AND dr.is_winner = TRUE
-     LEFT JOIN winners w ON w.result_id = dr.result_id
-     WHERE a.operator_user_id = $1`,
-    [request.user?.userId],
-  );
+  const isAdmin = request.user?.role === 'ADMIN';
+  const result = isAdmin
+    ? await pool.query(
+        `SELECT
+           COUNT(DISTINCT p.program_id)::int AS assigned,
+           COUNT(DISTINCT d.program_id) FILTER (WHERE d.status = 'completed')::int AS drawn,
+           COUNT(DISTINCT p.program_id) FILTER (WHERE d.draw_id IS NULL OR d.status <> 'completed')::int AS waiting,
+           COUNT(DISTINCT w.winner_id)::int AS prizes,
+           COUNT(DISTINCT w.winner_id) FILTER (WHERE w.claim_status = 'awarded')::int AS awarded,
+           COUNT(DISTINCT w.winner_id) FILTER (WHERE w.claim_status IN ('pending', 'contacted', 'verified'))::int AS pending,
+           COUNT(DISTINCT w.winner_id) FILTER (WHERE w.claim_status = 'processing')::int AS processing
+         FROM lottery_programs p
+         LEFT JOIN draws d ON d.program_id = p.program_id
+         LEFT JOIN draw_results dr ON dr.draw_id = d.draw_id AND dr.is_winner = TRUE
+         LEFT JOIN winners w ON w.result_id = dr.result_id`,
+      )
+    : await pool.query(
+        `SELECT
+           COUNT(DISTINCT a.program_id)::int AS assigned,
+           COUNT(DISTINCT d.program_id) FILTER (WHERE d.status = 'completed')::int AS drawn,
+           COUNT(DISTINCT a.program_id) FILTER (WHERE d.draw_id IS NULL OR d.status <> 'completed')::int AS waiting,
+           COUNT(DISTINCT w.winner_id)::int AS prizes,
+           COUNT(DISTINCT w.winner_id) FILTER (WHERE w.claim_status = 'awarded')::int AS awarded,
+           COUNT(DISTINCT w.winner_id) FILTER (WHERE w.claim_status IN ('pending', 'contacted', 'verified'))::int AS pending,
+           COUNT(DISTINCT w.winner_id) FILTER (WHERE w.claim_status = 'processing')::int AS processing
+         FROM program_draw_operators a
+         LEFT JOIN draws d ON d.program_id = a.program_id
+         LEFT JOIN draw_results dr ON dr.draw_id = d.draw_id AND dr.is_winner = TRUE
+         LEFT JOIN winners w ON w.result_id = dr.result_id
+         WHERE a.operator_user_id = $1`,
+        [request.user?.userId],
+      );
   response.json(result.rows[0]);
 }));
 
 app.get('/api/operator/winners', requireAuth, requireDrawOperator, asyncRoute(async (request, response) => {
+  const statusFilter = typeof request.query.status === 'string' && request.query.status.trim() !== ''
+    ? request.query.status.trim()
+    : null;
+  const programIdFilter = request.query.programId ? parsePositiveIntParam(String(request.query.programId)) : null;
+  const searchFilter = typeof request.query.search === 'string' && request.query.search.trim() !== ''
+    ? `%${request.query.search.trim().toLowerCase()}%`
+    : null;
+
   const result = await pool.query(
     `SELECT w.winner_id, w.claim_status, w.won_at, w.contacted_at, w.verified_at,
             w.awarded_at, w.evidence_url, w.notes,
             t.ticket_number, o.order_code, p.program_id, p.program_code, p.program_name,
-            pr.prize_name, u.full_name AS winner_name, u.email AS winner_email,
+            pr.prize_name, pr.estimated_value AS prize_value,
+            u.full_name AS winner_name, u.email AS winner_email,
             u.phone AS winner_phone, responsible.full_name AS responsible_name
      FROM winners w
      JOIN draw_results dr ON dr.result_id = w.result_id
      JOIN draws d ON d.draw_id = dr.draw_id
      JOIN lottery_tickets t ON t.ticket_id = dr.ticket_id
      JOIN order_items oi ON oi.ticket_id = t.ticket_id
-     JOIN orders o ON o.order_id = oi.order_id
+     JOIN orders o ON o.order_id = oi.order_id AND o.status = 'confirmed'
      JOIN lottery_programs p ON p.program_id = d.program_id
      JOIN prizes pr ON pr.prize_id = dr.prize_id
      JOIN users u ON u.user_id = w.user_id
      LEFT JOIN users responsible ON responsible.user_id = w.responsible_user_id
-     WHERE EXISTS (
+     WHERE ($1 = 'ADMIN' OR EXISTS (
        SELECT 1 FROM program_draw_operators a
-       WHERE a.program_id = d.program_id AND a.operator_user_id = $1
-     )
+       WHERE a.program_id = d.program_id AND a.operator_user_id = $2
+     ))
+       AND ($3::text IS NULL OR w.claim_status = $3)
+       AND ($4::bigint IS NULL OR p.program_id = $4)
+       AND ($5::text IS NULL OR (
+         LOWER(u.full_name) LIKE $5
+         OR LOWER(u.email) LIKE $5
+         OR LOWER(o.order_code) LIKE $5
+         OR LOWER(t.ticket_number) LIKE $5
+         OR LOWER(p.program_name) LIKE $5
+       ))
      ORDER BY w.won_at DESC`,
-    [request.user?.userId],
+    [request.user?.role, request.user?.userId, statusFilter, programIdFilter, searchFilter],
   );
   response.json(result.rows);
 }));
 
 app.patch('/api/operator/winners/:winnerId/status', requireAuth, requireDrawOperator, asyncRoute(async (request, response) => {
+  const winnerId = parsePositiveIntParam(request.params.winnerId);
+  if (!winnerId) {
+    response.status(400).json({ error: 'Mã người trúng thưởng không hợp lệ.' });
+    return;
+  }
   const input = z.object({
     status: z.enum(['pending', 'contacted', 'verified', 'processing', 'awarded', 'failed', 'disputed']),
     evidenceUrl: z.string().trim().max(1000).optional().or(z.literal('')),
@@ -1189,38 +1632,48 @@ app.patch('/api/operator/winners/:winnerId/status', requireAuth, requireDrawOper
   }).parse(request.body);
   const result = await pool.query(
     `UPDATE winners w
-     SET claim_status = $1,
+     SET claim_status = $1::varchar,
          responsible_user_id = $2,
-         contacted_at = CASE WHEN $1 = 'contacted' AND contacted_at IS NULL THEN CURRENT_TIMESTAMP ELSE contacted_at END,
-         verified_at = CASE WHEN $1 = 'verified' AND verified_at IS NULL THEN CURRENT_TIMESTAMP ELSE verified_at END,
-         awarded_at = CASE WHEN $1 = 'awarded' THEN CURRENT_TIMESTAMP ELSE awarded_at END,
-         evidence_url = NULLIF($3, ''),
-         notes = NULLIF($4, '')
+         contacted_at = CASE WHEN $1::text = 'contacted' AND contacted_at IS NULL THEN CURRENT_TIMESTAMP ELSE contacted_at END,
+         verified_at = CASE WHEN $1::text = 'verified' AND verified_at IS NULL THEN CURRENT_TIMESTAMP ELSE verified_at END,
+         awarded_at = CASE WHEN $1::text = 'awarded' THEN CURRENT_TIMESTAMP ELSE awarded_at END,
+         claimed_at = CASE WHEN $1::text = 'awarded' THEN CURRENT_TIMESTAMP ELSE claimed_at END,
+         evidence_url = CASE WHEN $3::text <> '' THEN $3::text ELSE evidence_url END,
+         notes = CASE WHEN $4::text <> '' THEN $4::text ELSE notes END
      FROM draw_results dr
      JOIN draws d ON d.draw_id = dr.draw_id
      WHERE w.winner_id = $5 AND w.result_id = dr.result_id
-       AND EXISTS (
+       AND ($6::text = 'ADMIN' OR EXISTS (
          SELECT 1 FROM program_draw_operators a
          WHERE a.program_id = d.program_id AND a.operator_user_id = $2
-       )
+       ))
      RETURNING w.*`,
-    [input.status, request.user?.userId, input.evidenceUrl ?? '', input.notes ?? '', request.params.winnerId],
+    [input.status, request.user?.userId, input.evidenceUrl ?? '', input.notes ?? '', winnerId, request.user?.role],
   );
   if (!result.rows[0]) {
     response.status(404).json({ error: 'Không tìm thấy người thắng thuộc chương trình được phân công.' });
     return;
   }
-  await pool.query(
-    `INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, new_data)
-     VALUES ($1, 'UPDATE_WINNER_CLAIM_STATUS', 'WINNER', $2, $3)`,
-    [request.user?.userId, request.params.winnerId, JSON.stringify({ status: input.status, notes: input.notes ?? null })],
-  );
+  await writeAuditLog({
+    actorUserId: request.user?.userId,
+    action: 'UPDATE_WINNER_CLAIM_STATUS',
+    entityType: 'WINNER',
+    entityId: winnerId,
+    newData: { status: input.status, evidenceUrl: input.evidenceUrl || null, notes: input.notes || null },
+    ipAddress: request.ip,
+    userAgent: request.headers['user-agent'],
+  });
   response.json(result.rows[0]);
 }));
 
 app.get('/api/operator/draws/:programId/record', requireAuth, requireDrawOperator, asyncRoute(async (request, response) => {
+  const programId = parsePositiveIntParam(request.params.programId);
+  if (!programId) {
+    response.status(400).json({ error: 'Mã chương trình không hợp lệ.' });
+    return;
+  }
   const result = await pool.query(
-    `SELECT d.draw_code, d.algorithm_version, d.seed_commitment, d.revealed_seed,
+    `SELECT d.draw_code, d.algorithm_version, d.seed_commitment, d.revealed_seed, d.result_hash,
             d.started_at, d.completed_at, p.program_code, p.program_name,
             jsonb_agg(jsonb_build_object(
               'ticketNumber', dr.announced_number,
@@ -1236,12 +1689,12 @@ app.get('/api/operator/draws/:programId/record', requireAuth, requireDrawOperato
      LEFT JOIN winners w ON w.result_id = dr.result_id
      LEFT JOIN users u ON u.user_id = w.user_id
      WHERE d.program_id = $1 AND d.status = 'completed'
-       AND EXISTS (
+       AND ($2 = 'ADMIN' OR EXISTS (
          SELECT 1 FROM program_draw_operators a
-         WHERE a.program_id = d.program_id AND a.operator_user_id = $2
-       )
+         WHERE a.program_id = d.program_id AND a.operator_user_id = $3
+       ))
      GROUP BY d.draw_id, p.program_id`,
-    [request.params.programId, request.user?.userId],
+    [programId, request.user?.role, request.user?.userId],
   );
   if (!result.rows[0]) {
     response.status(404).json({ error: 'Chưa có biên bản quay hoặc chương trình không được phân công.' });
@@ -1253,18 +1706,19 @@ app.get('/api/operator/draws/:programId/record', requireAuth, requireDrawOperato
 app.get('/api/operator/draws', requireAuth, requireDrawOperator, asyncRoute(async (request, response) => {
   const result = await pool.query(
     `SELECT d.draw_id, d.draw_code, d.program_id, p.program_code, p.program_name,
-            d.completed_at, d.algorithm_version, COUNT(dr.result_id)::int AS winner_count
+            d.completed_at, d.algorithm_version,
+            COUNT(dr.result_id) FILTER (WHERE dr.is_winner = TRUE)::int AS winner_count
      FROM draws d
      JOIN lottery_programs p ON p.program_id = d.program_id
-     LEFT JOIN draw_results dr ON dr.draw_id = d.draw_id AND dr.is_winner = TRUE
+     LEFT JOIN draw_results dr ON dr.draw_id = d.draw_id
      WHERE d.status = 'completed'
-       AND EXISTS (
+       AND ($1 = 'ADMIN' OR EXISTS (
          SELECT 1 FROM program_draw_operators a
-         WHERE a.program_id = d.program_id AND a.operator_user_id = $1
-       )
+         WHERE a.program_id = d.program_id AND a.operator_user_id = $2
+       ))
      GROUP BY d.draw_id, p.program_id
      ORDER BY d.completed_at DESC`,
-    [request.user?.userId],
+    [request.user?.role, request.user?.userId],
   );
   response.json(result.rows);
 }));
@@ -1272,24 +1726,30 @@ app.get('/api/operator/draws', requireAuth, requireDrawOperator, asyncRoute(asyn
 app.get('/api/operator/audit', requireAuth, requireDrawOperator, asyncRoute(async (request, response) => {
   const result = await pool.query(
     `SELECT al.audit_id, al.action, al.entity_type, al.entity_id, al.new_data, al.created_at,
-            u.username AS actor_username, u.full_name AS actor_name
+            COALESCE(u.username, 'system') AS actor_username, u.full_name AS actor_name
      FROM audit_logs al
      LEFT JOIN users u ON u.user_id = al.actor_user_id
-     WHERE al.actor_user_id = $1
+     WHERE $1 = 'ADMIN'
+        OR al.actor_user_id = $2
         OR (al.entity_type = 'PROGRAM' AND EXISTS (
           SELECT 1 FROM program_draw_operators a
-          WHERE a.program_id::text = al.entity_id AND a.operator_user_id = $1
+          WHERE a.program_id::text = al.entity_id AND a.operator_user_id = $2
         ))
      ORDER BY al.created_at DESC
      LIMIT 200`,
-    [request.user?.userId],
+    [request.user?.role, request.user?.userId],
   );
   response.json(result.rows);
 }));
 
 app.post('/api/admin/programs/:programId/operators', requireAuth, requireAdmin, asyncRoute(async (request, response) => {
-  const input = z.object({ operatorUserId: z.number().int().positive() }).parse(request.body);
-  const program = await pool.query('SELECT program_id FROM lottery_programs WHERE program_id = $1', [request.params.programId]);
+  const programId = parsePositiveIntParam(request.params.programId);
+  if (!programId) {
+    response.status(400).json({ error: 'Mã chương trình không hợp lệ.' });
+    return;
+  }
+  const input = z.object({ operatorUserId: z.coerce.number().int().positive() }).parse(request.body);
+  const program = await pool.query('SELECT program_id FROM lottery_programs WHERE program_id = $1', [programId]);
   if (!program.rows[0]) {
     response.status(404).json({ error: 'Không tìm thấy chương trình.' });
     return;
@@ -1300,19 +1760,28 @@ app.post('/api/admin/programs/:programId/operators', requireAuth, requireAdmin, 
     [input.operatorUserId],
   );
   if (!operator.rows[0]) {
-    response.status(400).json({ error: 'Tài khoản không phải DRAW_OPERATOR hoặc chương trình không tồn tại.' });
+    response.status(400).json({ error: 'Tài khoản không phải DRAW_OPERATOR hoặc đã bị khóa.' });
     return;
   }
   const client = await pool.connect();
   let result;
   try {
     await client.query('BEGIN');
-    await client.query('DELETE FROM program_draw_operators WHERE program_id = $1', [request.params.programId]);
+    await client.query('DELETE FROM program_draw_operators WHERE program_id = $1', [programId]);
     result = await client.query(
       `INSERT INTO program_draw_operators (program_id, operator_user_id, assigned_by)
        VALUES ($1, $2, $3) RETURNING *`,
-      [request.params.programId, input.operatorUserId, request.user?.userId],
+      [programId, input.operatorUserId, request.user?.userId],
     );
+    await writeAuditLog({
+      actorUserId: request.user?.userId,
+      action: 'ASSIGN_DRAW_OPERATOR',
+      entityType: 'PROGRAM',
+      entityId: programId,
+      newData: { operatorUserId: input.operatorUserId },
+      ipAddress: request.ip,
+      userAgent: request.headers['user-agent'],
+    }, client);
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');
@@ -1320,46 +1789,63 @@ app.post('/api/admin/programs/:programId/operators', requireAuth, requireAdmin, 
   } finally {
     client.release();
   }
-  await pool.query(
-    `INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, new_data)
-     VALUES ($1, 'ASSIGN_DRAW_OPERATOR', 'PROGRAM', $2, jsonb_build_object('operatorUserId', $3::bigint))`,
-    [request.user?.userId, request.params.programId, input.operatorUserId],
-  );
   response.status(201).json(result.rows[0]);
 }));
 
 app.get('/api/admin/stats', requireAuth, requireAdmin, asyncRoute(async (_request, response) => {
-  const [stats, monthly, statuses, programs] = await Promise.all([
+  await syncProgramStatuses();
+  const [stats, monthly, statuses, roles, programs] = await Promise.all([
     pool.query(`SELECT
       (SELECT COUNT(*)::int FROM lottery_programs) AS programs,
+      (SELECT COUNT(*)::int FROM lottery_programs WHERE status = 'pending_review') AS pending_review_programs,
       (SELECT COUNT(*)::int FROM orders) AS orders,
+      (SELECT COUNT(*)::int FROM orders WHERE status = 'confirmed') AS confirmed_orders,
       (SELECT COUNT(*)::int FROM users) AS users,
+      (SELECT COUNT(*)::int FROM lottery_tickets WHERE status = 'sold') AS sold_tickets,
+      (SELECT COUNT(*)::int FROM winners) AS total_winners,
+      (SELECT COUNT(*)::int FROM winners WHERE claim_status = 'awarded') AS awarded_winners,
+      (SELECT COUNT(*)::int FROM winners WHERE claim_status IN ('pending', 'contacted', 'verified', 'processing')) AS pending_winners,
       COALESCE((SELECT SUM(amount) FROM payments WHERE status = 'success'), 0) AS revenue`),
     pool.query(`SELECT TO_CHAR(date_trunc('month', created_at), 'Mon') AS name,
-      COUNT(*)::int AS orders, COALESCE(SUM(total_amount), 0) AS revenue
+      COUNT(*)::int AS orders, COALESCE(SUM(total_amount) FILTER (WHERE status = 'confirmed'), 0) AS revenue
       FROM orders WHERE created_at >= CURRENT_DATE - INTERVAL '6 months'
       GROUP BY date_trunc('month', created_at) ORDER BY date_trunc('month', created_at)`),
     pool.query(`SELECT status AS name, COUNT(*)::int AS value
       FROM lottery_programs GROUP BY status ORDER BY status`),
+    pool.query(`SELECT r.role_name AS role, COUNT(u.user_id)::int AS count
+      FROM roles r LEFT JOIN users u ON u.role_id = r.role_id
+      GROUP BY r.role_name ORDER BY r.role_name`),
     pool.query(`SELECT p.*, COUNT(t.ticket_id) FILTER (WHERE t.status IN ('held', 'sold'))::int AS reserved_tickets
       FROM lottery_programs p LEFT JOIN lottery_tickets t ON t.program_id = p.program_id
       GROUP BY p.program_id ORDER BY p.created_at DESC LIMIT 10`),
   ]);
-  response.json({ stats: stats.rows[0], monthly: monthly.rows, statuses: statuses.rows, programs: programs.rows });
+  response.json({
+    stats: stats.rows[0],
+    monthly: monthly.rows,
+    statuses: statuses.rows,
+    roles: roles.rows,
+    programs: programs.rows,
+  });
 }));
 
 app.get('/api/admin/users', requireAuth, requireAdmin, asyncRoute(async (_request, response) => {
   const result = await pool.query(
     `SELECT u.user_id, u.username, u.email, u.full_name, u.status, u.created_at,
             r.role_name,
-            COUNT(DISTINCT oi.ticket_id) FILTER (WHERE o.status = 'confirmed')::int AS total_tickets,
-            COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'success'), 0) AS total_spent
+            COALESCE((
+              SELECT COUNT(oi.ticket_id)::int
+              FROM orders o
+              JOIN order_items oi ON oi.order_id = o.order_id
+              WHERE o.user_id = u.user_id AND o.status = 'confirmed'
+            ), 0) AS total_tickets,
+            COALESCE((
+              SELECT SUM(p.amount)
+              FROM payments p
+              JOIN orders o ON o.order_id = p.order_id
+              WHERE o.user_id = u.user_id AND p.status = 'success'
+            ), 0) AS total_spent
      FROM users u
      JOIN roles r ON r.role_id = u.role_id
-     LEFT JOIN orders o ON o.user_id = u.user_id
-     LEFT JOIN order_items oi ON oi.order_id = o.order_id
-     LEFT JOIN payments p ON p.order_id = o.order_id
-     GROUP BY u.user_id, r.role_name
      ORDER BY u.created_at DESC`,
   );
   response.json(result.rows.map((user) => ({
@@ -1386,45 +1872,63 @@ app.get('/api/admin/draw-operators', requireAuth, requireAdmin, asyncRoute(async
 }));
 
 app.patch('/api/admin/users/:userId/status', requireAuth, requireAdmin, asyncRoute(async (request, response) => {
+  const userId = parsePositiveIntParam(request.params.userId);
+  if (!userId) {
+    response.status(400).json({ error: 'Mã tài khoản không hợp lệ.' });
+    return;
+  }
   const input = z.object({ status: z.enum(['active', 'inactive', 'locked']) }).parse(request.body);
-  if (String(request.user?.userId) === request.params.userId) {
+  if (request.user?.userId === userId) {
     response.status(400).json({ error: 'Không thể khóa hoặc vô hiệu hóa chính tài khoản đang đăng nhập.' });
     return;
   }
   const result = await pool.query(
     `UPDATE users SET status = $1, updated_at = CURRENT_TIMESTAMP
      WHERE user_id = $2 RETURNING user_id, username, email, full_name, status`,
-    [input.status, request.params.userId],
+    [input.status, userId],
   );
   if (!result.rows[0]) {
     response.status(404).json({ error: 'Không tìm thấy tài khoản.' });
     return;
   }
-  await pool.query(
-    `INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, new_data)
-     VALUES ($1, 'UPDATE_STATUS', 'USER', $2, jsonb_build_object('status', $3::text))`,
-    [request.user?.userId, request.params.userId, input.status],
-  );
+  await writeAuditLog({
+    actorUserId: request.user?.userId,
+    action: 'UPDATE_STATUS',
+    entityType: 'USER',
+    entityId: userId,
+    newData: { status: input.status },
+    ipAddress: request.ip,
+    userAgent: request.headers['user-agent'],
+  });
   response.json(result.rows[0]);
 }));
 
 app.patch('/api/admin/users/:userId/revoke-role', requireAuth, requireAdmin, asyncRoute(async (request, response) => {
+  const userId = parsePositiveIntParam(request.params.userId);
+  if (!userId) {
+    response.status(400).json({ error: 'Mã tài khoản không hợp lệ.' });
+    return;
+  }
   const result = await pool.query(
     `UPDATE users SET role_id = (SELECT role_id FROM roles WHERE role_name = 'USER'),
             status = 'active', updated_at = CURRENT_TIMESTAMP
      WHERE user_id = $1 AND role_id <> (SELECT role_id FROM roles WHERE role_name = 'ADMIN')
      RETURNING user_id, username, email`,
-    [request.params.userId],
+    [userId],
   );
   if (!result.rows[0]) {
     response.status(404).json({ error: 'Không thể thu hồi quyền tài khoản này.' });
     return;
   }
-  await pool.query(
-    `INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, new_data)
-     VALUES ($1, 'REVOKE_ROLE', 'USER', $2, jsonb_build_object('newRole', 'USER'))`,
-    [request.user?.userId, request.params.userId],
-  );
+  await writeAuditLog({
+    actorUserId: request.user?.userId,
+    action: 'REVOKE_ROLE',
+    entityType: 'USER',
+    entityId: userId,
+    newData: { newRole: 'USER' },
+    ipAddress: request.ip,
+    userAgent: request.headers['user-agent'],
+  });
   response.json(result.rows[0]);
 }));
 
@@ -1445,11 +1949,15 @@ app.post('/api/admin/organizers', requireAuth, requireAdmin, asyncRoute(async (r
       });
       return;
     }
-    await pool.query(
-      `INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, new_data)
-       VALUES ($1, 'CREATE', 'USER', $2, jsonb_build_object('role', $3::text))`,
-      [request.user?.userId, user.user_id, input.role],
-    );
+    await writeAuditLog({
+      actorUserId: request.user?.userId,
+      action: 'CREATE',
+      entityType: 'USER',
+      entityId: user.user_id,
+      newData: { role: input.role, username: user.username },
+      ipAddress: request.ip,
+      userAgent: request.headers['user-agent'],
+    });
     response.status(201).json({
       user: {
         userId: user.user_id,
@@ -1468,38 +1976,164 @@ app.post('/api/admin/organizers', requireAuth, requireAdmin, asyncRoute(async (r
   }
 }));
 
-app.get('/api/admin/orders', requireAuth, requireAdmin, asyncRoute(async (_request, response) => {
-  const result = await pool.query(`SELECT o.*, jsonb_agg(jsonb_build_object(
-    'ticketId', t.ticket_id, 'ticketNumber', t.ticket_number, 'programId', p.program_id, 'programName', p.program_name
-  )) AS tickets FROM orders o
-    JOIN order_items oi ON oi.order_id = o.order_id
-    JOIN lottery_tickets t ON t.ticket_id = oi.ticket_id
-    JOIN lottery_programs p ON p.program_id = t.program_id
-    GROUP BY o.order_id ORDER BY o.created_at DESC LIMIT 100`);
-  response.json(result.rows);
-}));
+app.get('/api/admin/orders', requireAuth, requireAdmin, asyncRoute(async (request, response) => {
+  const statusFilter = typeof request.query.status === 'string' && request.query.status.trim() !== ''
+    ? request.query.status.trim()
+    : null;
+  const programIdFilter = request.query.programId ? parsePositiveIntParam(String(request.query.programId)) : null;
+  const searchFilter = typeof request.query.search === 'string' && request.query.search.trim() !== ''
+    ? `%${request.query.search.trim().toLowerCase()}%`
+    : null;
 
-app.get('/api/admin/tickets', requireAuth, requireAdmin, asyncRoute(async (_request, response) => {
   const result = await pool.query(
-    `SELECT t.ticket_id, t.ticket_number, t.price, t.status, t.held_until,
-            u.username, u.full_name, o.order_code, p.program_name
-     FROM lottery_tickets t
+    `SELECT o.*, u.username, u.full_name, u.email,
+            jsonb_agg(jsonb_build_object(
+              'ticketId', t.ticket_id,
+              'ticketNumber', t.ticket_number,
+              'programId', p.program_id,
+              'programName', p.program_name
+            ) ORDER BY t.ticket_number) AS tickets
+     FROM orders o
+     JOIN users u ON u.user_id = o.user_id
+     JOIN order_items oi ON oi.order_id = o.order_id
+     JOIN lottery_tickets t ON t.ticket_id = oi.ticket_id
      JOIN lottery_programs p ON p.program_id = t.program_id
-     LEFT JOIN users u ON u.user_id = t.held_by
-     LEFT JOIN order_items oi ON oi.ticket_id = t.ticket_id
-     LEFT JOIN orders o ON o.order_id = oi.order_id
-     ORDER BY t.created_at DESC
-     LIMIT 500`,
+     WHERE ($1::text IS NULL OR o.status = $1)
+       AND ($2::bigint IS NULL OR p.program_id = $2)
+       AND ($3::text IS NULL OR (
+         LOWER(o.order_code) LIKE $3
+         OR LOWER(u.username) LIKE $3
+         OR LOWER(u.full_name) LIKE $3
+         OR LOWER(p.program_name) LIKE $3
+       ))
+     GROUP BY o.order_id, u.user_id
+     ORDER BY o.created_at DESC
+     LIMIT 200`,
+    [statusFilter, programIdFilter, searchFilter],
   );
   response.json(result.rows);
 }));
 
-app.get('/api/admin/audit', requireAuth, requireAdmin, asyncRoute(async (_request, response) => {
-  const result = await pool.query(`SELECT a.audit_id, a.created_at, COALESCE(u.username, 'system') AS username,
-    a.action, a.entity_type, a.entity_id, a.old_data, a.new_data, a.ip_address::text AS ip_address, a.user_agent
-    FROM audit_logs a LEFT JOIN users u ON u.user_id = a.actor_user_id
-    ORDER BY a.created_at DESC LIMIT 100`);
+app.get('/api/admin/tickets', requireAuth, requireAdmin, asyncRoute(async (request, response) => {
+  const programIdFilter = request.query.programId ? parsePositiveIntParam(String(request.query.programId)) : null;
+  const statusFilter = typeof request.query.status === 'string' && request.query.status.trim() !== ''
+    ? request.query.status.trim()
+    : null;
+  const result = await pool.query(
+    `SELECT t.ticket_id, t.program_id, t.ticket_number, t.price, t.status, t.held_until,
+            u.username, u.full_name, lo.order_code, p.program_name
+     FROM lottery_tickets t
+     JOIN lottery_programs p ON p.program_id = t.program_id
+     LEFT JOIN LATERAL (
+       SELECT o.order_code, o.user_id
+       FROM order_items oi
+       JOIN orders o ON o.order_id = oi.order_id
+       WHERE oi.ticket_id = t.ticket_id AND o.status IN ('confirmed', 'pending')
+       ORDER BY CASE WHEN o.status = 'confirmed' THEN 0 ELSE 1 END, o.created_at DESC
+       LIMIT 1
+     ) lo ON TRUE
+     LEFT JOIN users u ON u.user_id = COALESCE(lo.user_id, t.held_by)
+     WHERE ($1::bigint IS NULL OR t.program_id = $1)
+       AND ($2::text IS NULL OR t.status = $2)
+     ORDER BY t.program_id DESC, t.ticket_number ASC
+     LIMIT 1000`,
+    [programIdFilter, statusFilter],
+  );
   response.json(result.rows);
+}));
+
+app.get('/api/admin/winners', requireAuth, requireAdmin, asyncRoute(async (request, response) => {
+  const statusFilter = typeof request.query.status === 'string' && request.query.status.trim() !== ''
+    ? request.query.status.trim()
+    : null;
+  const programIdFilter = request.query.programId ? parsePositiveIntParam(String(request.query.programId)) : null;
+  const searchFilter = typeof request.query.search === 'string' && request.query.search.trim() !== ''
+    ? `%${request.query.search.trim().toLowerCase()}%`
+    : null;
+  const result = await pool.query(
+    `SELECT w.winner_id, w.claim_status, w.won_at, w.contacted_at, w.verified_at,
+            w.awarded_at, w.evidence_url, w.notes,
+            t.ticket_number, o.order_code, p.program_id, p.program_code, p.program_name,
+            pr.prize_name, pr.estimated_value AS prize_value,
+            u.full_name AS winner_name, u.email AS winner_email, u.phone AS winner_phone,
+            responsible.full_name AS responsible_name
+     FROM winners w
+     JOIN draw_results dr ON dr.result_id = w.result_id
+     JOIN draws d ON d.draw_id = dr.draw_id
+     JOIN lottery_tickets t ON t.ticket_id = dr.ticket_id
+     JOIN order_items oi ON oi.ticket_id = t.ticket_id
+     JOIN orders o ON o.order_id = oi.order_id AND o.status = 'confirmed'
+     JOIN lottery_programs p ON p.program_id = d.program_id
+     JOIN prizes pr ON pr.prize_id = dr.prize_id
+     JOIN users u ON u.user_id = w.user_id
+     LEFT JOIN users responsible ON responsible.user_id = w.responsible_user_id
+     WHERE ($1::text IS NULL OR w.claim_status = $1)
+       AND ($2::bigint IS NULL OR p.program_id = $2)
+       AND ($3::text IS NULL OR (
+         LOWER(u.full_name) LIKE $3
+         OR LOWER(u.email) LIKE $3
+         OR LOWER(o.order_code) LIKE $3
+         OR LOWER(t.ticket_number) LIKE $3
+         OR LOWER(p.program_name) LIKE $3
+       ))
+     ORDER BY w.won_at DESC`,
+    [statusFilter, programIdFilter, searchFilter],
+  );
+  response.json(result.rows);
+}));
+
+app.get('/api/admin/audit', requireAuth, requireAdmin, asyncRoute(async (request, response) => {
+  const limitRaw = request.query.limit ? Number(request.query.limit) : 100;
+  const limit = Number.isInteger(limitRaw) && limitRaw > 0 && limitRaw <= 500 ? limitRaw : 100;
+  try {
+    const result = await pool.query(
+      `SELECT a.audit_id, a.created_at, COALESCE(u.username, 'system') AS username,
+              a.action, a.entity_type, a.entity_id, a.old_data, a.new_data,
+              a.ip_address::text AS ip_address, a.user_agent, a.prev_hash, a.entry_hash
+       FROM audit_logs a LEFT JOIN users u ON u.user_id = a.actor_user_id
+       ORDER BY a.audit_id DESC LIMIT $1`,
+      [limit],
+    );
+    response.json(result.rows);
+  } catch (error: unknown) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === '42703') {
+      const result = await pool.query(
+        `SELECT a.audit_id, a.created_at, COALESCE(u.username, 'system') AS username,
+                a.action, a.entity_type, a.entity_id, a.old_data, a.new_data,
+                a.ip_address::text AS ip_address, a.user_agent
+         FROM audit_logs a LEFT JOIN users u ON u.user_id = a.actor_user_id
+         ORDER BY a.audit_id DESC LIMIT $1`,
+        [limit],
+      );
+      response.json(result.rows);
+      return;
+    }
+    throw error;
+  }
+}));
+
+app.get('/api/admin/audit/verify', requireAuth, requireAdmin, asyncRoute(async (_request, response) => {
+  try {
+    const result = await pool.query(
+      `SELECT audit_id, actor_user_id, action, entity_type, entity_id, new_data, prev_hash, entry_hash
+       FROM audit_logs
+       WHERE entry_hash IS NOT NULL
+       ORDER BY audit_id ASC`,
+    );
+    const verification = verifyHashChainRows(result.rows);
+    response.json(verification);
+  } catch (error: unknown) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === '42703') {
+      response.json({
+        intact: false,
+        checkedRecords: 0,
+        brokenAtAuditId: null,
+        reason: 'Chưa chạy migration 009_program_commitment_and_audit_hash.sql.',
+      });
+      return;
+    }
+    throw error;
+  }
 }));
 
 app.post('/api/admin/programs', requireAuth, requireProgramManager, asyncRoute(async (request, response) => {
@@ -1518,27 +2152,68 @@ app.post('/api/admin/programs', requireAuth, requireProgramManager, asyncRoute(a
     path: ['imageUrl'],
     message: 'Chỉ chọn một ảnh hoặc một video cho giải thưởng.',
   }).parse(request.body);
+
+  if (input.startTime && input.endTime && new Date(input.startTime) >= new Date(input.endTime)) {
+    response.status(400).json({ error: 'Thời gian kết thúc bán vé phải sau thời gian bắt đầu.' });
+    return;
+  }
+  if (input.endTime && input.drawTime && new Date(input.drawTime) < new Date(input.endTime)) {
+    response.status(400).json({ error: 'Thời gian quay thưởng phải từ sau thời điểm đóng bán.' });
+    return;
+  }
+
+  const seedCommitment = input.commitHash ?? buildProgramCommitment(input.programCode);
+  const effectiveStatus = request.user?.role === 'ADMIN'
+    ? (input.status ?? 'draft')
+    : (input.status === 'pending_review' ? 'pending_review' : 'draft');
+  const numberLength = String(input.totalTickets).length;
+
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     const result = await client.query(
-      `INSERT INTO lottery_programs (created_by, program_code, program_name, description, rules, ticket_price, total_tickets, start_time, end_time, draw_time, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
-      [request.user?.userId, input.programCode, input.programName, input.description, input.rules, input.ticketPrice, input.totalTickets, input.startTime, input.endTime, input.drawTime, request.user?.role === 'ADMIN' ? input.status ?? 'draft' : input.status === 'pending_review' ? 'pending_review' : 'draft'],
+      `INSERT INTO lottery_programs (
+         created_by, program_code, program_name, description, rules,
+         ticket_price, total_tickets, start_time, end_time, draw_time,
+         seed_commitment, status
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+       RETURNING *`,
+      [
+        request.user?.userId, input.programCode, input.programName, input.description, input.rules,
+        input.ticketPrice, input.totalTickets, input.startTime, input.endTime, input.drawTime,
+        seedCommitment, effectiveStatus,
+      ],
     );
     const program = result.rows[0];
-    for (let index = 1; index <= input.totalTickets; index += 1) {
-      await client.query(
-        'INSERT INTO lottery_tickets (program_id, ticket_number, price) VALUES ($1, $2, $3)',
-        [program.program_id, String(index).padStart(String(input.totalTickets).length, '0'), input.ticketPrice],
-      );
-    }
+    // Bulk insert all tickets in a single SQL statement instead of N round-trips
+    await client.query(
+      `INSERT INTO lottery_tickets (program_id, ticket_number, price)
+       SELECT $1, LPAD(gs::text, $2, '0'), $3
+       FROM generate_series(1, $4) AS gs`,
+      [program.program_id, numberLength, input.ticketPrice, input.totalTickets],
+    );
     const prizeResult = await client.query(
       `INSERT INTO prizes (program_id, prize_name, prize_type, estimated_value, image_url, video_url)
        VALUES ($1, $2, 'main', $3, $4, $5)
        RETURNING *`,
       [program.program_id, input.prizeName, input.prizeValue, input.imageUrl, input.videoUrl],
     );
+    await writeAuditLog({
+      actorUserId: request.user?.userId,
+      action: 'CREATE_PROGRAM',
+      entityType: 'PROGRAM',
+      entityId: program.program_id,
+      newData: {
+        programCode: program.program_code,
+        totalTickets: input.totalTickets,
+        ticketPrice: input.ticketPrice,
+        status: effectiveStatus,
+        seedCommitment,
+      },
+      ipAddress: request.ip,
+      userAgent: request.headers['user-agent'],
+    }, client);
     await client.query('COMMIT');
     response.status(201).json({
       ...program,
@@ -1554,28 +2229,38 @@ app.post('/api/admin/programs', requireAuth, requireProgramManager, asyncRoute(a
 }));
 
 app.patch('/api/organizer/programs/:programId', requireAuth, requireProgramManager, asyncRoute(async (request, response) => {
+  const programId = parsePositiveIntParam(request.params.programId);
+  if (!programId) {
+    response.status(400).json({ error: 'Mã chương trình không hợp lệ.' });
+    return;
+  }
   const input = z.object({
     programName: z.string().trim().min(1).max(200),
     description: z.string().max(5000).optional(),
     rules: z.string().max(10000).optional(),
-    ticketPrice: z.number().positive(),
-    totalTickets: z.number().int().positive(),
+    ticketPrice: z.number().nonnegative(),
+    totalTickets: z.number().int().positive().max(100_000),
     startTime: z.string().datetime().optional(),
     endTime: z.string().datetime().optional(),
     drawTime: z.string().datetime().optional(),
     prizeName: z.string().trim().min(1).max(200),
     prizeValue: z.number().positive(),
   }).parse(request.body);
+
+  if (input.startTime && input.endTime && new Date(input.startTime) >= new Date(input.endTime)) {
+    response.status(400).json({ error: 'Thời gian kết thúc bán vé phải sau thời gian bắt đầu.' });
+    return;
+  }
+
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    // Lock the program row cleanly without GROUP BY (PostgreSQL forbids FOR UPDATE with GROUP BY)
     const current = await client.query(
-      `SELECT p.*,
-              COUNT(t.ticket_id) FILTER (WHERE t.status IN ('sold', 'held'))::int AS reserved_tickets
-       FROM lottery_programs p LEFT JOIN lottery_tickets t ON t.program_id = p.program_id
-       WHERE p.program_id = $1 AND p.created_by = $2
-       GROUP BY p.program_id FOR UPDATE`,
-      [request.params.programId, request.user?.userId],
+      `SELECT p.* FROM lottery_programs p
+       WHERE p.program_id = $1 AND ($2 = 'ADMIN' OR p.created_by = $3)
+       FOR UPDATE`,
+      [programId, request.user?.role, request.user?.userId],
     );
     const program = current.rows[0];
     if (!program) {
@@ -1588,7 +2273,13 @@ app.patch('/api/organizer/programs/:programId', requireAuth, requireProgramManag
       response.status(409).json({ error: 'Chỉ chương trình nháp hoặc bị từ chối mới được chỉnh sửa.' });
       return;
     }
-    if (program.reserved_tickets > 0) {
+    const reservedCount = await client.query(
+      `SELECT COUNT(*)::int AS reserved_tickets
+       FROM lottery_tickets
+       WHERE program_id = $1 AND status IN ('sold', 'held')`,
+      [programId],
+    );
+    if (reservedCount.rows[0].reserved_tickets > 0) {
       await client.query('ROLLBACK');
       response.status(409).json({ error: 'Chương trình đã có vé được giữ hoặc bán, không thể thay đổi dải vé.' });
       return;
@@ -1599,19 +2290,32 @@ app.patch('/api/organizer/programs/:programId', requireAuth, requireProgramManag
            total_tickets = $5, start_time = $6, end_time = $7, draw_time = $8,
            updated_at = CURRENT_TIMESTAMP
        WHERE program_id = $9 RETURNING *`,
-      [input.programName, input.description, input.rules, input.ticketPrice, input.totalTickets, input.startTime, input.endTime, input.drawTime, request.params.programId],
+      [
+        input.programName, input.description, input.rules, input.ticketPrice,
+        input.totalTickets, input.startTime, input.endTime, input.drawTime, programId,
+      ],
     );
-    await client.query('DELETE FROM lottery_tickets WHERE program_id = $1', [request.params.programId]);
-    for (let index = 1; index <= input.totalTickets; index += 1) {
-      await client.query(
-        'INSERT INTO lottery_tickets (program_id, ticket_number, price) VALUES ($1, $2, $3)',
-        [request.params.programId, String(index).padStart(String(input.totalTickets).length, '0'), input.ticketPrice],
-      );
-    }
+    const numberLength = String(input.totalTickets).length;
+    await client.query('DELETE FROM lottery_tickets WHERE program_id = $1', [programId]);
+    await client.query(
+      `INSERT INTO lottery_tickets (program_id, ticket_number, price)
+       SELECT $1, LPAD(gs::text, $2, '0'), $3
+       FROM generate_series(1, $4) AS gs`,
+      [programId, numberLength, input.ticketPrice, input.totalTickets],
+    );
     await client.query(
       `UPDATE prizes SET prize_name = $1, estimated_value = $2 WHERE program_id = $3`,
-      [input.prizeName, input.prizeValue, request.params.programId],
+      [input.prizeName, input.prizeValue, programId],
     );
+    await writeAuditLog({
+      actorUserId: request.user?.userId,
+      action: 'UPDATE_PROGRAM',
+      entityType: 'PROGRAM',
+      entityId: programId,
+      newData: { programName: input.programName, totalTickets: input.totalTickets, ticketPrice: input.ticketPrice },
+      ipAddress: request.ip,
+      userAgent: request.headers['user-agent'],
+    }, client);
     await client.query('COMMIT');
     response.json(updated.rows[0]);
   } catch (error) {
@@ -1623,30 +2327,40 @@ app.patch('/api/organizer/programs/:programId', requireAuth, requireProgramManag
 }));
 
 app.patch('/api/admin/programs/:programId/status', requireAuth, requireAdmin, asyncRoute(async (request, response) => {
+  const programId = parsePositiveIntParam(request.params.programId);
+  if (!programId) {
+    response.status(400).json({ error: 'Mã chương trình không hợp lệ.' });
+    return;
+  }
   const input = z.object({
-    status: z.enum(['upcoming', 'active', 'ended', 'rejected', 'cancelled', 'draft', 'suspended']),
+    status: z.enum(['upcoming', 'active', 'ended', 'closed', 'rejected', 'cancelled', 'draft', 'suspended']),
     rejectionReason: z.string().trim().max(2000).optional(),
   }).parse(request.body);
   if (input.status === 'rejected' && !input.rejectionReason) {
     response.status(400).json({ error: 'Vui lòng nhập lý do từ chối chương trình.' });
     return;
   }
+
+  const review = await pool.query(
+    `SELECT p.status,
+            EXISTS (
+              SELECT 1 FROM program_draw_operators a
+              WHERE a.program_id = p.program_id
+            ) AS has_operator
+     FROM lottery_programs p WHERE p.program_id = $1`,
+    [programId],
+  );
+  if (!review.rows[0]) {
+    response.status(404).json({ error: 'Không tìm thấy chương trình.' });
+    return;
+  }
+  if (review.rows[0].status === 'completed') {
+    response.status(409).json({ error: 'Chương trình đã hoàn tất quay thưởng, không thể thay đổi trạng thái.' });
+    return;
+  }
   if (input.status === 'upcoming' || input.status === 'active') {
-    const review = await pool.query(
-      `SELECT p.status,
-              EXISTS (
-                SELECT 1 FROM program_draw_operators a
-                WHERE a.program_id = p.program_id
-              ) AS has_operator
-       FROM lottery_programs p WHERE p.program_id = $1`,
-      [request.params.programId],
-    );
-    if (!review.rows[0]) {
-      response.status(404).json({ error: 'Không tìm thấy chương trình.' });
-      return;
-    }
-    if (review.rows[0].status !== 'pending_review') {
-      response.status(409).json({ error: 'Chỉ chương trình đang chờ duyệt mới có thể được duyệt.' });
+    if (review.rows[0].status !== 'pending_review' && review.rows[0].status !== 'suspended') {
+      response.status(409).json({ error: 'Chỉ chương trình đang chờ duyệt hoặc tạm dừng mới có thể kích hoạt.' });
       return;
     }
     if (!review.rows[0].has_operator) {
@@ -1654,6 +2368,7 @@ app.patch('/api/admin/programs/:programId/status', requireAuth, requireAdmin, as
       return;
     }
   }
+
   const result = await pool.query(
     `UPDATE lottery_programs
      SET status = CASE
@@ -1668,39 +2383,64 @@ app.patch('/api/admin/programs/:programId/status', requireAuth, requireAdmin, as
          updated_at = CURRENT_TIMESTAMP
      WHERE program_id = $2
      RETURNING *`,
-    [input.status, request.params.programId, input.rejectionReason ?? null, request.user?.userId],
+    [input.status, programId, input.rejectionReason ?? null, request.user?.userId],
   );
-  if (!result.rows[0]) {
-    response.status(404).json({ error: 'Không tìm thấy chương trình.' });
-    return;
-  }
-  await pool.query(
-    `INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, new_data)
-     VALUES ($1, $2, 'PROGRAM', $3, jsonb_build_object('status', $4::text))`,
-    [request.user?.userId, input.status === 'rejected' ? 'REJECT' : input.status === 'cancelled' ? 'CANCEL' : 'APPROVE', request.params.programId, input.status],
-  );
+
+  const actionByStatus: Record<string, string> = {
+    rejected: 'REJECT',
+    cancelled: 'CANCEL',
+    suspended: 'SUSPEND',
+    ended: 'CLOSE',
+    closed: 'CLOSE',
+    upcoming: 'APPROVE',
+    active: 'APPROVE',
+    draft: 'REVERT_DRAFT',
+  };
+  await writeAuditLog({
+    actorUserId: request.user?.userId,
+    action: actionByStatus[input.status] ?? 'UPDATE_STATUS',
+    entityType: 'PROGRAM',
+    entityId: programId,
+    oldData: { status: review.rows[0].status },
+    newData: { status: result.rows[0].status, rejectionReason: input.rejectionReason ?? null },
+    ipAddress: request.ip,
+    userAgent: request.headers['user-agent'],
+  });
   response.json(result.rows[0]);
 }));
 
 app.post('/api/admin/programs/:programId/rerun-request', requireAuth, requireAdmin, asyncRoute(async (request, response) => {
+  const programId = parsePositiveIntParam(request.params.programId);
+  if (!programId) {
+    response.status(400).json({ error: 'Mã chương trình không hợp lệ.' });
+    return;
+  }
   const input = z.object({ reason: z.string().trim().min(5).max(2000) }).parse(request.body);
-  const program = await pool.query('SELECT program_id, status FROM lottery_programs WHERE program_id = $1', [request.params.programId]);
+  const program = await pool.query('SELECT program_id, status FROM lottery_programs WHERE program_id = $1', [programId]);
   if (!program.rows[0]) {
     response.status(404).json({ error: 'Không tìm thấy chương trình.' });
     return;
   }
-  await pool.query(
-    `INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, new_data)
-     VALUES ($1, 'REQUEST_RERUN_REVIEW', 'PROGRAM', $2, $3)`,
-    [request.user?.userId, request.params.programId, JSON.stringify({ reason: input.reason, previousStatus: program.rows[0].status })],
-  );
+  await writeAuditLog({
+    actorUserId: request.user?.userId,
+    action: 'REQUEST_RERUN_REVIEW',
+    entityType: 'PROGRAM',
+    entityId: programId,
+    newData: { reason: input.reason, previousStatus: program.rows[0].status },
+    ipAddress: request.ip,
+    userAgent: request.headers['user-agent'],
+  });
   response.status(201).json({ message: 'Đã lập yêu cầu xử lý/quay lại. Kết quả cũ được giữ nguyên.' });
 }));
 
 app.post('/api/admin/programs/:programId/draw', requireAuth, requireDrawOperator, asyncRoute(async (request, response) => {
+  const programId = parsePositiveIntParam(request.params.programId);
+  if (!programId) {
+    response.status(400).json({ error: 'Mã chương trình không hợp lệ.' });
+    return;
+  }
   const input = z.object({ seed: z.string().trim().min(8).max(256) }).parse(request.body);
   const seed = input.seed;
-  const commitment = crypto.createHash('sha256').update(seed).digest('hex');
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -1714,22 +2454,47 @@ app.post('/api/admin/programs/:programId/draw', requireAuth, requireDrawOperator
          WHERE a.program_id = p.program_id AND a.operator_user_id = $3
        ))
        FOR UPDATE`,
-      [request.params.programId, request.user?.role, request.user?.userId],
+      [programId, request.user?.role, request.user?.userId],
     );
-    if (!program.rows[0]) {
+    const programRow = program.rows[0];
+    if (!programRow) {
       await client.query('ROLLBACK');
-      response.status(404).json({ error: 'Không tìm thấy chương trình.' });
+      response.status(404).json({ error: 'Không tìm thấy chương trình đã đóng bán hoặc chưa được phân công.' });
       return;
     }
+
     const existing = await client.query(
       `SELECT 1 FROM draws WHERE program_id = $1 AND status = 'completed' LIMIT 1`,
-      [request.params.programId],
+      [programId],
     );
     if (existing.rowCount) {
       await client.query('ROLLBACK');
       response.status(409).json({ error: 'Chương trình đã có kết quả quay thưởng và không thể quay lại.' });
       return;
     }
+
+    // Expire any stale pending orders before checking active pending orders
+    await client.query(
+      `WITH expired_orders AS (
+         UPDATE orders
+         SET status = 'expired', updated_at = CURRENT_TIMESTAMP
+         WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= CURRENT_TIMESTAMP
+         RETURNING order_id
+       )
+       UPDATE lottery_tickets t
+       SET status = 'available', held_by = NULL, held_until = NULL
+       FROM order_items oi
+       JOIN expired_orders eo ON eo.order_id = oi.order_id
+       WHERE oi.ticket_id = t.ticket_id AND t.status = 'held' AND t.program_id = $1`,
+      [programId],
+    );
+    await client.query(
+      `UPDATE lottery_tickets
+       SET status = 'available', held_by = NULL, held_until = NULL
+       WHERE program_id = $1 AND status = 'held' AND held_until <= CURRENT_TIMESTAMP`,
+      [programId],
+    );
+
     const pending = await client.query(
       `SELECT 1 FROM orders o
        JOIN order_items oi ON oi.order_id = o.order_id
@@ -1737,85 +2502,173 @@ app.post('/api/admin/programs/:programId/draw', requireAuth, requireDrawOperator
        WHERE t.program_id = $1 AND o.status = 'pending'
          AND (o.expires_at IS NULL OR o.expires_at > CURRENT_TIMESTAMP)
        LIMIT 1`,
-      [request.params.programId],
+      [programId],
     );
     if (pending.rowCount) {
       await client.query('ROLLBACK');
       response.status(409).json({ error: 'Vẫn còn đơn hàng chờ thanh toán, chưa thể chốt danh sách vé.' });
       return;
     }
-    await client.query(
-      `UPDATE lottery_tickets
-       SET status = 'available', held_by = NULL, held_until = NULL
-       WHERE program_id = $1 AND status = 'held' AND held_until <= CURRENT_TIMESTAMP`,
-      [request.params.programId],
-    );
-    const prizeCount = await client.query(
-      `SELECT COALESCE(SUM(quantity), 0)::int AS count FROM prizes WHERE program_id = $1`,
-      [request.params.programId],
-    );
-    if (prizeCount.rows[0].count < 1) {
-      await client.query('ROLLBACK');
-      response.status(409).json({ error: 'Chương trình chưa cấu hình giải thưởng.' });
-      return;
-    }
-    const draw = await client.query(
-      `INSERT INTO draws (program_id, executed_by, draw_code, status, algorithm_version, seed_commitment, revealed_seed, started_at, completed_at)
-       VALUES ($1, $2, 'DRAW-' || UPPER(SUBSTRING(MD5(RANDOM()::text), 1, 12)), 'completed', 'SHA-256 deterministic selection', $3, $4, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-       RETURNING *`,
-      [request.params.programId, request.user?.userId, commitment, seed],
-    );
-    const tickets = await client.query(
-      `SELECT t.ticket_id, t.ticket_number, o.user_id
+
+    const soldCountResult = await client.query(
+      `SELECT COUNT(*)::int AS sold_count
        FROM lottery_tickets t
        JOIN order_items oi ON oi.ticket_id = t.ticket_id
        JOIN orders o ON o.order_id = oi.order_id AND o.status = 'confirmed'
-       WHERE t.program_id = $1 AND t.status = 'sold'
-       ORDER BY MD5(t.ticket_number || $2)
-       LIMIT $3`,
-      [request.params.programId, seed, prizeCount.rows[0].count],
+       WHERE t.program_id = $1 AND t.status = 'sold'`,
+      [programId],
     );
-    if ((tickets.rowCount ?? 0) < 1) {
+    if (soldCountResult.rows[0].sold_count < 1) {
       await client.query('ROLLBACK');
       response.status(409).json({ error: 'Chương trình chưa có vé đã thanh toán để quay thưởng.' });
       return;
     }
-    const prizes = await client.query(
-      `SELECT prize_id FROM prizes p
-       CROSS JOIN LATERAL generate_series(1, p.quantity)
-       WHERE p.program_id = $1 ORDER BY p.prize_id LIMIT $2`,
-      [request.params.programId, tickets.rowCount],
+
+    const prizesResult = await client.query(
+      `SELECT prize_id, prize_name, quantity FROM prizes WHERE program_id = $1 ORDER BY prize_id`,
+      [programId],
     );
-    for (let index = 0; index < tickets.rows.length; index += 1) {
+    const prizes = prizesResult.rows.map((row) => ({
+      prizeId: Number(row.prize_id),
+      prizeName: String(row.prize_name),
+      quantity: Number(row.quantity),
+    }));
+    if (prizes.reduce((sum, prize) => sum + prize.quantity, 0) < 1) {
+      await client.query('ROLLBACK');
+      response.status(409).json({ error: 'Chương trình chưa cấu hình giải thưởng.' });
+      return;
+    }
+
+    // Use persisted pre-sale commitment, or generate & store one deterministically for legacy programs
+    const commitment: string = programRow.seed_commitment
+      || buildProgramCommitment(programRow.program_code, seed);
+    if (!programRow.seed_commitment) {
+      await client.query(
+        `UPDATE lottery_programs SET seed_commitment = $1 WHERE program_id = $2`,
+        [commitment, programId],
+      );
+    }
+
+    const randomness = buildDrawRandomness(commitment, seed);
+    const derivedEntries = deriveDeterministicDraw({
+      commitment,
+      seed,
+      totalNumbers: Number(programRow.total_tickets),
+      prizes,
+    });
+    const resultHash = computeResultHash(commitment, seed, derivedEntries);
+
+    const ticketNumbers = derivedEntries.map((entry) => entry.ticketNumber);
+    const matchedTicketsResult = await client.query(
+      `SELECT t.ticket_id, t.ticket_number, o.user_id
+       FROM lottery_tickets t
+       JOIN order_items oi ON oi.ticket_id = t.ticket_id
+       JOIN orders o ON o.order_id = oi.order_id AND o.status = 'confirmed'
+       WHERE t.program_id = $1 AND t.ticket_number = ANY($2::varchar[]) AND t.status = 'sold'`,
+      [programId, ticketNumbers],
+    );
+    const ticketByNumber = new Map<string, { ticket_id: number; ticket_number: string; user_id: number }>(
+      matchedTicketsResult.rows.map((ticket: { ticket_id: number; ticket_number: string; user_id: number }) => [
+        String(ticket.ticket_number),
+        ticket,
+      ] as const),
+    );
+
+    const draw = await client.query(
+      `INSERT INTO draws (
+         program_id, executed_by, draw_code, status, algorithm_version,
+         seed_commitment, revealed_seed, result_hash, started_at, completed_at
+       )
+       VALUES (
+         $1, $2, 'DRAW-' || UPPER(SUBSTRING(MD5(RANDOM()::text), 1, 12)),
+         'completed', 'Commit-Reveal SHA-256 v1', $3, $4, $5, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+       )
+       RETURNING *`,
+      [programId, request.user?.userId, commitment, seed, resultHash],
+    );
+
+    let winnerCount = 0;
+    const savedResults = [];
+    for (const entry of derivedEntries) {
+      const matched = ticketByNumber.get(entry.ticketNumber);
+      const isWinner = Boolean(matched);
+      if (isWinner) winnerCount += 1;
+
       const result = await client.query(
-        `INSERT INTO draw_results (draw_id, program_id, ticket_id, prize_id, announced_number, result_rank, is_winner, verification_data)
-         VALUES ($1, $2, $3, $4, $5, $6, TRUE, jsonb_build_object('algorithm', 'MD5 ticket ordering with revealed seed', 'seed', $7::text))
+        `INSERT INTO draw_results (
+           draw_id, program_id, ticket_id, prize_id,
+           announced_number, result_rank, is_winner, verification_data
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
          RETURNING result_id`,
         [
           draw.rows[0].draw_id,
-          request.params.programId,
-          tickets.rows[index].ticket_id,
-          prizes.rows[index].prize_id,
-          tickets.rows[index].ticket_number,
-          index + 1,
-          seed,
+          programId,
+          matched?.ticket_id ?? null,
+          entry.prizeId,
+          entry.ticketNumber,
+          entry.rank,
+          isWinner,
+          JSON.stringify({
+            algorithm: 'Commit-Reveal SHA-256 v1',
+            commitment,
+            seed,
+            randomness,
+            digest: entry.digest,
+            resultHash,
+          }),
         ],
       );
-      await client.query(
-        `INSERT INTO winners (result_id, user_id, claim_status, responsible_user_id)
-        VALUES ($1, $2, 'pending', $3)`,
-        [result.rows[0].result_id, tickets.rows[index].user_id, request.user?.userId],
-      );
+
+      if (matched) {
+        await client.query(
+          `INSERT INTO winners (result_id, user_id, claim_status, responsible_user_id)
+           VALUES ($1, $2, 'pending', $3)`,
+          [result.rows[0].result_id, matched.user_id, request.user?.userId],
+        );
+      }
+
+      savedResults.push({
+        result_id: result.rows[0].result_id,
+        prize_id: entry.prizeId,
+        prize_name: entry.prizeName,
+        ticket_number: entry.ticketNumber,
+        rank: entry.rank,
+        is_winner: isWinner,
+        digest: entry.digest,
+      });
     }
-    await client.query(`UPDATE lottery_programs SET status = 'completed', updated_at = CURRENT_TIMESTAMP WHERE program_id = $1`, [request.params.programId]);
+
     await client.query(
-      `INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, new_data)
-       VALUES ($1, 'DRAW_COMPLETED', 'PROGRAM', $2,
-         jsonb_build_object('drawId', $3::bigint, 'winnerCount', $4::integer, 'seedCommitment', $5::text))`,
-      [request.user?.userId, request.params.programId, draw.rows[0].draw_id, tickets.rowCount, commitment],
+      `UPDATE lottery_programs SET status = 'completed', updated_at = CURRENT_TIMESTAMP WHERE program_id = $1`,
+      [programId],
     );
+    await writeAuditLog({
+      actorUserId: request.user?.userId,
+      action: 'DRAW_COMPLETED',
+      entityType: 'PROGRAM',
+      entityId: programId,
+      newData: {
+        drawId: draw.rows[0].draw_id,
+        drawCode: draw.rows[0].draw_code,
+        totalSlots: derivedEntries.length,
+        winnerCount,
+        noWinnerCount: derivedEntries.length - winnerCount,
+        seedCommitment: commitment,
+        resultHash,
+      },
+      ipAddress: request.ip,
+      userAgent: request.headers['user-agent'],
+    }, client);
     await client.query('COMMIT');
-    response.status(201).json(draw.rows[0]);
+    response.status(201).json({
+      ...draw.rows[0],
+      randomness,
+      result_hash: resultHash,
+      winner_count: winnerCount,
+      no_winner_count: derivedEntries.length - winnerCount,
+      results: savedResults,
+    });
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
@@ -1824,7 +2677,7 @@ app.post('/api/admin/programs/:programId/draw', requireAuth, requireDrawOperator
   }
 }));
 
-app.use((error: unknown, _request: Request, response: Response, _next: NextFunction) => {
+app.use((error: unknown, request: Request, response: Response, _next: NextFunction) => {
   if (error instanceof z.ZodError) {
     const details = error.flatten();
     const firstFieldError = Object.values(details.fieldErrors).flat()[0];
@@ -1834,7 +2687,36 @@ app.use((error: unknown, _request: Request, response: Response, _next: NextFunct
     });
     return;
   }
-  console.error(error);
+  if (error instanceof CorsOriginError) {
+    logEvent('SECURITY', 'cors_rejected', {
+      requestId: (request as AuthenticatedRequest).requestId,
+      origin: request.headers.origin,
+      path: request.originalUrl,
+    });
+    response.status(403).json({ error: 'Origin không được phép truy cập API.' });
+    return;
+  }
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    const pgCode = String((error as { code?: unknown }).code);
+    if (pgCode === '22P02') {
+      response.status(400).json({ error: 'Tham số truy vấn không đúng định dạng.' });
+      return;
+    }
+    if (pgCode === '23505') {
+      response.status(409).json({ error: 'Dữ liệu bị trùng lặp với bản ghi đã tồn tại.' });
+      return;
+    }
+    if (pgCode === '23503' || pgCode === '23514') {
+      response.status(400).json({ error: 'Dữ liệu vi phạm ràng buộc toàn vẹn.' });
+      return;
+    }
+  }
+  logEvent('ERROR', 'unhandled_server_error', {
+    requestId: (request as AuthenticatedRequest).requestId,
+    method: request.method,
+    path: request.originalUrl,
+    message: error instanceof Error ? error.message : 'Unknown error',
+  });
   response.status(500).json({ error: 'Đã xảy ra lỗi máy chủ.' });
 });
 

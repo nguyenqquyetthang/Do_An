@@ -1,10 +1,79 @@
 name: CD
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
+    inputs:
+      publish_images:
+        description: 'Push Docker images to GitHub Container Registry (GHCR)'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+
+permissions:
+  contents: read
+  packages: write
 
 jobs:
-  placeholder:
+  docker-build-and-smoke-test:
+    name: Build Docker Images & Compose Smoke Test
     runs-on: ubuntu-latest
     steps:
-      - run: echo "Deployment pipeline is not configured yet."
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build backend & frontend Docker targets
+        run: |
+          docker build --target backend -t luckydraw-backend:ci .
+          docker build --target frontend -t luckydraw-frontend:ci .
+
+      - name: Smoke-test full Docker Compose stack (Postgres + Backend + Nginx Frontend)
+        env:
+          DB_PASSWORD: smoke_test_password
+          JWT_SECRET: smoke_test_jwt_secret_key_for_ci_verification
+          FRONTEND_ORIGIN: http://localhost:8080
+        run: |
+          docker compose up -d --build
+          HEALTHY=false
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/healthz >/dev/null && curl -fsS http://127.0.0.1:8080/api/health | grep -q '"connected"'; then
+              echo "Stack is healthy!"
+              HEALTHY=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$HEALTHY" != "true" ]; then
+            docker compose logs --tail=100
+            exit 1
+          fi
+          curl -fsS http://127.0.0.1:8080/api/health
+
+      - name: Tear down smoke-test stack
+        if: always()
+        run: docker compose down -v
+
+      - name: Login to GHCR (tags or manual publish)
+        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.publish_images == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push images to GHCR
+        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.publish_images == 'true'
+        run: |
+          IMAGE_PREFIX="ghcr.io/${GITHUB_REPOSITORY,,}"
+          TAG="${GITHUB_REF_NAME:-latest}"
+          docker tag luckydraw-backend:ci "${IMAGE_PREFIX}-backend:${TAG}"
+          docker tag luckydraw-frontend:ci "${IMAGE_PREFIX}-frontend:${TAG}"
+          docker push "${IMAGE_PREFIX}-backend:${TAG}"
+          docker push "${IMAGE_PREFIX}-frontend:${TAG}"

@@ -29,6 +29,7 @@ import AdminUsersPage from "./pages/admin/AdminUsersPage";
 import OrganizerOrdersPage from "./pages/admin/OrganizerOrdersPage";
 import AdminProgramEditPage from "./pages/admin/AdminProgramEditPage";
 import OperatorDashboardPage from "./pages/admin/OperatorDashboardPage";
+import { RoleGuard } from "./components/shared/RoleGuard";
 
 export const routers = [
   {
@@ -59,18 +60,114 @@ export const routers = [
     name: "admin",
     element: <AdminLayout />,
     children: [
-      { index: true, name: "admin-dashboard", element: <AdminDashboardPage /> },
-      { path: "chuong-trinh", name: "admin-programs", element: <AdminProgramsPage /> },
-      { path: "chuong-trinh/tao-moi", name: "admin-program-create", element: <AdminProgramCreatePage /> },
-      { path: "chuong-trinh/:programId/chinh-sua", name: "admin-program-edit", element: <AdminProgramEditPage /> },
-      { path: "tai-khoan/nha-to-chuc", name: "admin-organizer-create", element: <AdminOrganizerCreatePage /> },
-      { path: "tai-khoan", name: "admin-users", element: <AdminUsersPage /> },
-      { path: "kho-ve", name: "admin-inventory", element: <AdminInventoryPage /> },
-      { path: "don-hang", name: "admin-orders", element: <AdminOrdersPage /> },
-      { path: "don-hang-nha-to-chuc", name: "organizer-orders", element: <OrganizerOrdersPage /> },
-      { path: "quay-so", name: "admin-draw", element: <AdminDrawConsolePage /> },
-      { path: "nguoi-thang", name: "operator-winners", element: <OperatorDashboardPage /> },
-      { path: "nhat-ky", name: "admin-audit", element: <AdminAuditPage /> },
+      {
+        index: true,
+        name: "admin-dashboard",
+        element: (
+          <RoleGuard allowedRoles={["ADMIN", "ORGANIZER", "DRAW_OPERATOR"]}>
+            <AdminDashboardPage />
+          </RoleGuard>
+        ),
+      },
+      {
+        path: "chuong-trinh",
+        name: "admin-programs",
+        element: (
+          <RoleGuard allowedRoles={["ADMIN", "ORGANIZER"]}>
+            <AdminProgramsPage />
+          </RoleGuard>
+        ),
+      },
+      {
+        path: "chuong-trinh/tao-moi",
+        name: "admin-program-create",
+        element: (
+          <RoleGuard allowedRoles={["ORGANIZER", "ADMIN"]}>
+            <AdminProgramCreatePage />
+          </RoleGuard>
+        ),
+      },
+      {
+        path: "chuong-trinh/:programId/chinh-sua",
+        name: "admin-program-edit",
+        element: (
+          <RoleGuard allowedRoles={["ORGANIZER", "ADMIN"]}>
+            <AdminProgramEditPage />
+          </RoleGuard>
+        ),
+      },
+      {
+        path: "tai-khoan/nha-to-chuc",
+        name: "admin-organizer-create",
+        element: (
+          <RoleGuard allowedRoles={["ADMIN"]}>
+            <AdminOrganizerCreatePage />
+          </RoleGuard>
+        ),
+      },
+      {
+        path: "tai-khoan",
+        name: "admin-users",
+        element: (
+          <RoleGuard allowedRoles={["ADMIN"]}>
+            <AdminUsersPage />
+          </RoleGuard>
+        ),
+      },
+      {
+        path: "kho-ve",
+        name: "admin-inventory",
+        element: (
+          <RoleGuard allowedRoles={["ADMIN", "ORGANIZER"]}>
+            <AdminInventoryPage />
+          </RoleGuard>
+        ),
+      },
+      {
+        path: "don-hang",
+        name: "admin-orders",
+        element: (
+          <RoleGuard allowedRoles={["ADMIN"]}>
+            <AdminOrdersPage />
+          </RoleGuard>
+        ),
+      },
+      {
+        path: "don-hang-nha-to-chuc",
+        name: "organizer-orders",
+        element: (
+          <RoleGuard allowedRoles={["ORGANIZER", "ADMIN"]}>
+            <OrganizerOrdersPage />
+          </RoleGuard>
+        ),
+      },
+      {
+        path: "quay-so",
+        name: "admin-draw",
+        element: (
+          <RoleGuard allowedRoles={["ADMIN", "DRAW_OPERATOR"]}>
+            <AdminDrawConsolePage />
+          </RoleGuard>
+        ),
+      },
+      {
+        path: "nguoi-thang",
+        name: "operator-winners",
+        element: (
+          <RoleGuard allowedRoles={["ADMIN", "DRAW_OPERATOR"]}>
+            <OperatorDashboardPage />
+          </RoleGuard>
+        ),
+      },
+      {
+        path: "nhat-ky",
+        name: "admin-audit",
+        element: (
+          <RoleGuard allowedRoles={["ADMIN", "ORGANIZER", "DRAW_OPERATOR"]}>
+            <AdminAuditPage />
+          </RoleGuard>
+        ),
+      },
     ],
   },
   /* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */

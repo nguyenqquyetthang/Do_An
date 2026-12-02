@@ -7,10 +7,18 @@
     "dev": "vite --host 0.0.0.0",
     "dev:api": "tsx watch backend/src/server.ts",
     "dev:full": "concurrently \"npm run dev:api\" \"npm run dev\"",
+    "typecheck": "tsc -p tsconfig.app.json --noEmit && tsc -p backend/tsconfig.json --noEmit",
     "build": "tsc -b && vite build",
     "build:api": "tsc -p backend/tsconfig.json",
     "start:api": "node backend/dist/server.js",
-    "preview": "vite preview --host 0.0.0.0"
+    "preview": "vite preview --host 0.0.0.0",
+    "test:unit": "tsx --test tests/unit/*.test.ts",
+    "test:integration": "tsx --test --test-concurrency=1 tests/integration/*.test.ts",
+    "test:security": "tsx --test --test-concurrency=1 tests/security/*.test.ts",
+    "test": "tsx --test --test-concurrency=1 tests/unit/*.test.ts tests/integration/*.test.ts tests/security/*.test.ts",
+    "benchmark": "tsx benchmarks/load-test.ts",
+    "db:backup": "bash scripts/backup-db.sh",
+    "db:restore": "bash scripts/restore-db.sh"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.1",

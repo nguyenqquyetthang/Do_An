@@ -28,7 +28,7 @@ const matchesFilter = (status: ProgramStatus, filter: StatusFilter) => {
   if (filter === "all") return true;
   if (filter === "active") return status === "active";
   if (filter === "upcoming") return status === "upcoming" || status === "draft";
-  return status === "closed" || status === "published";
+  return status === "ended" || status === "closed" || status === "published";
 };
 
 const ProgramsPage = () => {

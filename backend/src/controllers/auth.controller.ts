@@ -7,6 +7,8 @@ import { issueToken } from '../middleware/auth.js';
 import type { AuthenticatedRequest } from '../types/http.js';
 import type { Response } from 'express';
 import { sendVerificationEmail } from '../services/email.service.js';
+import { logEvent } from '../middleware/logger.js';
+import { writeAuditLog } from '../services/audit.service.js';
 
 const credentialsSchema = z.object({
   email: z.string().email().max(255),
@@ -355,20 +357,46 @@ export async function login(request: AuthenticatedRequest, response: Response) {
   );
   const user = result.rows[0];
   if (!user || !(await bcrypt.compare(input.password, user.password_hash))) {
+    logEvent('SECURITY', 'login_failed', {
+      requestId: request.requestId,
+      identifier: input.email,
+      ip: request.ip,
+      reason: 'invalid_credentials',
+    });
     response.status(401).json({ error: 'Gmail/tên tài khoản hoặc mật khẩu chưa đúng.' });
     return;
   }
   if (user.role_name === 'USER' && !user.email_verified) {
+    logEvent('SECURITY', 'login_blocked_unverified', {
+      requestId: request.requestId,
+      userId: user.user_id,
+      ip: request.ip,
+    });
     response.status(403).json({ error: 'Tài khoản chưa được kích hoạt. Hãy xác minh Gmail bằng mã OTP trước khi đăng nhập.' });
     return;
   }
   if (user.status !== 'active') {
+    logEvent('SECURITY', 'login_blocked_status', {
+      requestId: request.requestId,
+      userId: user.user_id,
+      status: user.status,
+      ip: request.ip,
+    });
     response.status(401).json({ error: 'Gmail/tên tài khoản hoặc mật khẩu chưa đúng.' });
     return;
   }
+  await writeAuditLog({
+    actorUserId: Number(user.user_id),
+    action: 'LOGIN_SUCCESS',
+    entityType: 'USER',
+    entityId: user.user_id,
+    newData: { role: user.role_name, username: user.username },
+    ipAddress: request.ip,
+    userAgent: request.headers['user-agent'],
+  }).catch(() => undefined);
   response.json({
     user: {
-      userId: user.user_id,
+      userId: Number(user.user_id),
       username: user.username,
       email: user.email,
       fullName: user.full_name,
@@ -378,7 +406,7 @@ export async function login(request: AuthenticatedRequest, response: Response) {
       profileComplete: Boolean(user.phone?.trim() && user.address?.trim() && user.preferred_contact_method),
       role: user.role_name,
     },
-    token: issueToken(user.user_id, user.role_name),
+    token: issueToken(Number(user.user_id), user.role_name),
   });
 }
 

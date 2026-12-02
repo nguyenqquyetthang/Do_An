@@ -303,7 +303,10 @@ const AutomatedDrawConsolePage = () => {
   const { programs, ledgers, previewDraw, publishResults, getProgram } = useLottery();
 
   const drawablePrograms = programs.filter(
-    (program) => program.status === "closed" || program.status === "published",
+    (program) =>
+      program.status === "ended" ||
+      program.status === "closed" ||
+      program.status === "published",
   );
 
   const initial = searchParams.get("program") ?? drawablePrograms[0]?.id ?? "";
@@ -311,6 +314,18 @@ const AutomatedDrawConsolePage = () => {
   const [seed, setSeed] = useState("");
   const [preview, setPreview] = useState<DrawnNumber[]>([]);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+
+  useEffect(() => {
+    if (!programId && drawablePrograms.length > 0) {
+      const requested = searchParams.get("program");
+      setProgramId(
+        requested && drawablePrograms.some((item) => item.id === requested)
+          ? requested
+          : drawablePrograms[0].id,
+      );
+    }
+  }, [drawablePrograms, programId, searchParams]);
 
   const program = getProgram(programId);
 
@@ -336,12 +351,21 @@ const AutomatedDrawConsolePage = () => {
   };
 
   const confirmPublish = async () => {
-    if (!program) return;
-    const published = publishResults(program.id, seed.trim());
-    setConfirmOpen(false);
-    if (published) {
-      toast.success(`Đã công bố ${published.winners?.length ?? 0} số trúng thưởng cho ${program.code}.`);
+    if (!program || publishing) return;
+    setPublishing(true);
+    try {
+      const result = await publishResults(program.id, seed.trim());
+      if (!result.ok) {
+        toast.error("error" in result ? result.error : "Không thể công bố kết quả quay thưởng.");
+        return;
+      }
+      setConfirmOpen(false);
+      const publishedProgram = "program" in result ? result.program : undefined;
+      const count = publishedProgram?.drawResults?.length ?? publishedProgram?.winners?.length ?? preview.length;
+      toast.success(`Đã công bố ${count} kết quả trúng thưởng cho ${program.code}.`);
       setPreview([]);
+    } finally {
+      setPublishing(false);
     }
   };
 
@@ -351,7 +375,7 @@ const AutomatedDrawConsolePage = () => {
         <Wand2 className="mx-auto h-8 w-8 text-muted-foreground" />
         <p className="mt-4 text-[15px] font-semibold">Chưa có chương trình nào sẵn sàng quay</p>
         <p className="mt-2 text-[13px] text-muted-foreground">
-          Khoá bán một chương trình đang mở để đưa vào bàn quay số.
+          Khoá bán hoặc đợi chương trình hết thời gian mở bán để đưa vào bàn quay số.
         </p>
       </div>
     );
@@ -554,11 +578,11 @@ const AutomatedDrawConsolePage = () => {
             <p className="font-mono-nums mt-1 text-[13px]">{formatNumber(eligible)}</p>
           </div>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setConfirmOpen(false)}>
+            <Button variant="ghost" onClick={() => setConfirmOpen(false)} disabled={publishing}>
               Huỷ
             </Button>
-            <Button variant="verified" onClick={confirmPublish}>
-              Xác nhận công bố
+            <Button variant="verified" onClick={() => void confirmPublish()} disabled={publishing}>
+              {publishing ? "Đang công bố..." : "Xác nhận công bố"}
             </Button>
           </DialogFooter>
         </DialogContent>

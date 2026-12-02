@@ -1,5 +1,6 @@
 node_modules/
 dist/
+backend/dist/
 *.tsbuildinfo
 vite.config.js
 vite.config.d.ts
@@ -7,6 +8,8 @@ vite.config.d.ts
 .env.*
 !.env.example
 backend/uploads/
+logs/
+backups/
 
 # Editor and OS files
 .vscode/*
