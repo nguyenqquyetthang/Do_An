@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { ClipboardCheck, Download, FileCheck2, Gift, History, Phone, Trophy } from "lucide-react";
 import { toast } from "sonner";
 
@@ -107,7 +108,11 @@ const OperatorDashboardPage = () => {
         {overview ? <div className="space-y-4 rounded-lg border border-border p-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div><h3 className="font-semibold">{overview.program_name}</h3><p className="text-xs text-muted-foreground">{overview.program_code} · Trạng thái: {overview.status}</p></div>
-            <Button size="sm" variant="outline" onClick={() => window.location.assign(`/quan-tri/quay-so?program=${overview.program_id}`)}><Trophy className="h-3.5 w-3.5" />Nhập kết quả</Button>
+            <Button asChild size="sm" variant="outline">
+              <Link to={`/quan-tri/quay-so?program=${overview.program_id}`}>
+                <Trophy className="h-3.5 w-3.5" />Nhập kết quả
+              </Link>
+            </Button>
           </div>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <div className="rounded-md bg-secondary/50 p-3 text-sm"><p className="text-xs text-muted-foreground">Vé hợp lệ</p><p className="mt-1 font-semibold">{overview.eligible_ticket_count} / {overview.total_tickets}</p></div>

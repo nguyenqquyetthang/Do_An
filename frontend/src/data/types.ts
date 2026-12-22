@@ -8,6 +8,7 @@ export type ProgramStatus =
   | "active"
   | "ended"
   | "closed"
+  | "cancelled"
   | "published"
   | "suspended";
 

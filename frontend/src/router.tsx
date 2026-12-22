@@ -12,7 +12,6 @@ import ProgramDetailPage from "./pages/ProgramDetailPage";
 import ProgramsPage from "./pages/ProgramsPage";
 import ResultDetailPage from "./pages/ResultDetailPage";
 import ResultsPage from "./pages/ResultsPage";
-import VerifyPage from "./pages/VerifyPage";
 import WinnersPage from "./pages/WinnersPage";
 import ProfilePage from "./pages/ProfilePage";
 import NotificationsPage from "./pages/NotificationsPage";
@@ -49,7 +48,6 @@ export const routers = [
       { path: "giai-thuong", name: "my-prizes", element: <PrizesPage /> },
       { path: "ket-qua", name: "results", element: <ResultsPage /> },
       { path: "ket-qua/:programId", name: "result-detail", element: <ResultDetailPage /> },
-      { path: "xac-minh/:programId", name: "verify", element: <VerifyPage /> },
       { path: "nguoi-thang", name: "winners", element: <WinnersPage /> },
       { path: "dang-nhap", name: "login", element: <LoginPage /> },
     ],

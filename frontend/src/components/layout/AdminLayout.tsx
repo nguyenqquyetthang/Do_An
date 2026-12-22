@@ -30,8 +30,8 @@ const adminNav: Array<{
   operatorOnly?: boolean;
 }> = [
   { to: "/quan-tri", label: "Tổng quan", icon: LayoutDashboard, end: true },
-  { to: "/quan-tri/chuong-trinh", label: "Chương trình", icon: ClipboardList, operatorOnly: false },
-  { to: "/quan-tri/chuong-trinh/tao-moi", label: "Tạo chương trình", icon: PlusCircle, operatorOnly: false },
+  { to: "/quan-tri/chuong-trinh", label: "Chương trình", icon: ClipboardList, end: true, operatorOnly: false },
+  { to: "/quan-tri/chuong-trinh/tao-moi", label: "Tạo chương trình", icon: PlusCircle, organizerOnly: true },
   { to: "/quan-tri/kho-ve", label: "Kho vé", icon: Ticket, operatorOnly: false },
   { to: "/quan-tri/don-hang", label: "Đơn hàng", icon: Receipt, operatorOnly: false },
   { to: "/quan-tri/don-hang-nha-to-chuc", label: "Đơn chương trình", icon: Receipt, organizerOnly: true },
@@ -87,7 +87,7 @@ export function AdminLayout({ children }: { children?: React.ReactNode }) {
             </span>
           </div>
           <nav className="mt-8 flex flex-1 flex-col gap-1 px-3">
-            {adminNav.filter((item) => (!item.adminOnly || currentUser.role === "ADMIN") && (!item.organizerOnly || currentUser.role === "ORGANIZER") && (!item.operatorOnly || currentUser.role === "DRAW_OPERATOR" || currentUser.role === "ADMIN") && (currentUser.role !== "DRAW_OPERATOR" || item.operatorOnly === true || item.to === "/quan-tri" || item.to === "/quan-tri/nhat-ky")).map((item) => (
+            {adminNav.filter((item) => (!item.adminOnly || currentUser.role === "ADMIN") && (!item.organizerOnly || currentUser.role === "ORGANIZER") && (!item.operatorOnly || currentUser.role === "DRAW_OPERATOR") && (currentUser.role !== "DRAW_OPERATOR" || item.operatorOnly === true || item.to === "/quan-tri" || item.to === "/quan-tri/nhat-ky")).map((item) => (
               <NavLink
                 key={item.to}
                 to={item.to}
@@ -120,7 +120,7 @@ export function AdminLayout({ children }: { children?: React.ReactNode }) {
 
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-3 overflow-x-auto border-b border-border bg-background/90 px-4 py-3 backdrop-blur lg:hidden">
-            {adminNav.filter((item) => (!item.adminOnly || currentUser.role === "ADMIN") && (!item.organizerOnly || currentUser.role === "ORGANIZER") && (!item.operatorOnly || currentUser.role === "DRAW_OPERATOR" || currentUser.role === "ADMIN") && (currentUser.role !== "DRAW_OPERATOR" || item.operatorOnly === true || item.to === "/quan-tri" || item.to === "/quan-tri/nhat-ky")).map((item) => (
+            {adminNav.filter((item) => (!item.adminOnly || currentUser.role === "ADMIN") && (!item.organizerOnly || currentUser.role === "ORGANIZER") && (!item.operatorOnly || currentUser.role === "DRAW_OPERATOR") && (currentUser.role !== "DRAW_OPERATOR" || item.operatorOnly === true || item.to === "/quan-tri" || item.to === "/quan-tri/nhat-ky")).map((item) => (
               <NavLink
                 key={item.to}
                 to={item.to}

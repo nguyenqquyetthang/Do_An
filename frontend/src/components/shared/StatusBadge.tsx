@@ -9,6 +9,7 @@ const programLabels: Record<ProgramStatus, string> = {
   active: "Đang diễn ra",
   ended: "Đã kết thúc",
   closed: "Đã khoá bán",
+  cancelled: "Đã huỷ",
   published: "Đã công bố",
   suspended: "Tạm dừng",
 };
@@ -21,6 +22,7 @@ const programVariants: Record<ProgramStatus, "soft" | "outline" | "verified" | "
   active: "soft",
   ended: "outline",
   closed: "outline",
+  cancelled: "danger",
   published: "verified",
   suspended: "danger",
 };

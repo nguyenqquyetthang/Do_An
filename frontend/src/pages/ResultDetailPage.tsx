@@ -1,11 +1,8 @@
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, Fingerprint, ShieldCheck, Trophy, UserRound } from "lucide-react";
+import { ArrowLeft, Trophy, UserRound } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { HashChip } from "@/components/shared/HashChip";
 import { ProgramStatusBadge } from "@/components/shared/StatusBadge";
-import { buildRandomness } from "@/lib/draw";
 import { formatDateTime, formatTicketNumber, maskName } from "@/lib/format";
 import { useLottery } from "@/store/lottery";
 import NotFound from "./NotFound";
@@ -47,14 +44,6 @@ const ResultDetailPage = () => {
             {formatDateTime(program.publishedAt ?? program.drawnAt)}
           </p>
         </div>
-        {published ? (
-          <Button asChild variant="verified" size="lg">
-            <Link to={`/xac-minh/${program.id}`}>
-              <Fingerprint className="h-4 w-4" />
-              Xác minh kết quả
-            </Link>
-          </Button>
-        ) : null}
       </div>
 
       {!published ? (
@@ -62,7 +51,7 @@ const ResultDetailPage = () => {
           <Trophy className="mx-auto h-8 w-8 text-warning" />
           <p className="mt-4 text-[15px] font-semibold">Kết quả chưa được công bố</p>
           <p className="mt-2 text-[13px] text-muted-foreground">
-            Ban tổ chức cần khoá bán, nhập public seed và công bố kết quả trên bàn quay số.
+            Ban tổ chức chưa công bố kết quả cho chương trình này.
           </p>
         </div>
       ) : (
@@ -104,40 +93,6 @@ const ResultDetailPage = () => {
             ))}
           </div>
 
-          <section className="mt-8 rounded-xl border border-verified/25 bg-card p-6 shadow-e1">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <h2 className="flex items-center gap-2 text-lg font-bold tracking-[-0.01em]">
-                <ShieldCheck className="h-4 w-4 text-verified-text" />
-                Hồ sơ minh bạch của chương trình
-              </h2>
-              <Button asChild variant="outline" size="sm">
-                <Link to={`/xac-minh/${program.id}`}>Tự tái kiểm chứng</Link>
-              </Button>
-            </div>
-
-            <div className="mt-5 grid gap-3 lg:grid-cols-3">
-              <HashChip label="Commitment" value={program.commitHash} />
-              <HashChip label="Public seed" value={program.publicSeed ?? ""} tone="verified" />
-              <HashChip
-                label="Randomness = SHA-256(commitment | seed)"
-                value={buildRandomness(program.commitHash, program.publicSeed ?? "")}
-                tone="verified"
-              />
-            </div>
-
-            <div className="mt-5 rounded-md border border-border bg-secondary/30 px-5 py-4">
-              <p className="text-[12px] uppercase tracking-[0.1em] text-muted-foreground">Thuật toán</p>
-              <p className="font-mono-nums mt-2 text-[13px] leading-relaxed text-foreground">
-                randomness = SHA-256(commitment ‖ publicSeed)
-                <br />
-                số_trúng[i] = (int(randomness[i], 16) mod {program.totalNumbers}) + 1
-              </p>
-              <p className="mt-3 text-[12px] leading-relaxed text-muted-foreground">
-                Trong đó randomness[i] là 13 ký tự hex đầu của SHA-256 của chuỗi
-                “commitment|seed|giải|thứ tự”. Cùng commitment và seed luôn cho cùng kết quả.
-              </p>
-            </div>
-          </section>
         </>
       )}
     </div>

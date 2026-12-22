@@ -18,6 +18,27 @@ import { RequireLogin } from "@/components/shared/RequireLogin";
 import { useLottery } from "@/store/lottery";
 import { api } from "@/lib/api";
 
+type AddressUnit = { code: string; name: string; type: string };
+type AddressProvince = AddressUnit;
+type AddressDistrict = AddressUnit;
+type AddressWard = AddressUnit;
+type AddressResponse<T> = { success: boolean; data: T[] };
+
+const addressApi = "https://www.tinhthanhpho.com/api/v1";
+
+async function loadAddressUnits<T>(path: string, signal: AbortSignal): Promise<T[]> {
+  const response = await fetch(`${addressApi}${path}`, {
+    headers: { Accept: "application/json" },
+    signal,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const result = await response.json() as AddressResponse<T>;
+  if (!result.success || !Array.isArray(result.data)) {
+    throw new Error("Invalid address data response.");
+  }
+  return result.data;
+}
+
 const ProfilePage = () => {
   const { currentUser, updateProfile, changeUsername } = useLottery();
   const [name, setName] = useState(currentUser?.name ?? "");
@@ -26,6 +47,10 @@ const ProfilePage = () => {
   const [province, setProvince] = useState(currentUser?.province ?? "");
   const [district, setDistrict] = useState(currentUser?.district ?? "");
   const [ward, setWard] = useState(currentUser?.ward ?? "");
+  const [provinces, setProvinces] = useState<AddressProvince[]>([]);
+  const [districts, setDistricts] = useState<AddressDistrict[]>([]);
+  const [wards, setWards] = useState<AddressWard[]>([]);
+  const [addressLoadError, setAddressLoadError] = useState<string | null>(null);
   const [preferredContactMethod, setPreferredContactMethod] = useState<"email" | "phone" | "zalo">(
     currentUser?.preferredContactMethod ?? "phone",
   );
@@ -54,6 +79,77 @@ const ProfilePage = () => {
     setPreferredContactMethod(currentUser.preferredContactMethod ?? "phone");
   }, [currentUser]);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadAddressUnits<AddressProvince>("/provinces?limit=100", controller.signal)
+      .then((result) => {
+        setProvinces(result);
+        const selected = result.find((item) => item.name === province || `${item.type} ${item.name}` === province);
+        if (selected) setProvince(selected.name);
+      })
+      .catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        setAddressLoadError("Không thể tải danh sách tỉnh/thành phố. Vui lòng tải lại trang.");
+      });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    if (!province || !provinces.length) return;
+    const selectedProvince = provinces.find((item) => item.name === province);
+    if (!selectedProvince) {
+      setDistricts([]);
+      setWards([]);
+      return;
+    }
+
+    const controller = new AbortController();
+    setAddressLoadError(null);
+    void loadAddressUnits<AddressDistrict>(
+      `/provinces/${selectedProvince.code}/districts?limit=100`,
+      controller.signal,
+    )
+      .then((result) => {
+        setDistricts(result);
+        const selected = result.find((item) => item.name === district || `${item.type} ${item.name}` === district);
+        if (selected) setDistrict(selected.name);
+      })
+      .catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        setDistricts([]);
+        setWards([]);
+        setAddressLoadError("Không thể tải danh sách quận/huyện. Vui lòng thử chọn lại tỉnh/thành phố.");
+      });
+    return () => controller.abort();
+  }, [province, provinces]);
+
+  useEffect(() => {
+    if (!district || !districts.length) return;
+    const selectedDistrict = districts.find((item) => item.name === district);
+    if (!selectedDistrict) {
+      setWards([]);
+      return;
+    }
+
+    const controller = new AbortController();
+    setAddressLoadError(null);
+    void loadAddressUnits<AddressWard>(
+      `/districts/${selectedDistrict.code}/wards?limit=100`,
+      controller.signal,
+    )
+      .then((result) => {
+        setWards(result);
+        const selected = result.find((item) => item.name === ward || `${item.type} ${item.name}` === ward);
+        if (selected) setWard(selected.name);
+      })
+      .catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        setWards([]);
+        setAddressLoadError("Không thể tải danh sách phường/xã. Vui lòng thử chọn lại quận/huyện.");
+      });
+    return () => controller.abort();
+  }, [district, districts]);
+
   if (!currentUser) return <RequireLogin title="Đăng nhập để quản lý tài khoản" description="Cập nhật thông tin liên hệ và bảo vệ tài khoản mua vé của bạn." />;
 
   const submit = async (event: React.FormEvent) => {
@@ -61,7 +157,7 @@ const ProfilePage = () => {
     setSaving(true);
     const result = await updateProfile({
       fullName: name,
-      phone,
+      phone: preferredContactMethod === "email" ? "" : phone,
       address,
       province,
       district,
@@ -165,15 +261,6 @@ const ProfilePage = () => {
               <Input id="profile-name" className="mt-2" value={name} onChange={(event) => setName(event.target.value)} required minLength={2} />
             </div>
             <div>
-              <Label htmlFor="profile-phone">Số điện thoại</Label>
-              <Input id="profile-phone" className="mt-2" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="09xx xxx xxx" required minLength={7} maxLength={20} />
-            </div>
-            <div>
-              <Label htmlFor="profile-address">Địa chỉ nhận giải</Label>
-              <Input id="profile-address" className="mt-2" value={address} onChange={(event) => setAddress(event.target.value)} placeholder="Số nhà, đường, phường/xã, tỉnh/thành phố" maxLength={500} required />
-              <p className="mt-1.5 text-[11px] text-muted-foreground">Địa chỉ được dùng khi cần trao giải trực tiếp.</p>
-            </div>
-            <div>
               <Label htmlFor="profile-contact-method">Phương thức liên lạc ưu tiên</Label>
               <Select value={preferredContactMethod} onValueChange={(value: "email" | "phone" | "zalo") => setPreferredContactMethod(value)}>
                 <SelectTrigger id="profile-contact-method" className="mt-2">
@@ -186,22 +273,64 @@ const ProfilePage = () => {
                 </SelectContent>
               </Select>
             </div>
+            {preferredContactMethod === "email" ? (
+              <div>
+                <Label htmlFor="profile-email">Địa chỉ email liên hệ</Label>
+                <Input id="profile-email" className="mt-2" type="email" value={currentUser.email} readOnly required />
+                <p className="mt-1.5 text-[11px] text-muted-foreground">Sử dụng email đã xác minh của tài khoản.</p>
+              </div>
+            ) : (
+              <div>
+                <Label htmlFor="profile-phone">{preferredContactMethod === "zalo" ? "Số điện thoại Zalo" : "Số điện thoại"}</Label>
+                <Input
+                  id="profile-phone"
+                  className="mt-2"
+                  type="tel"
+                  value={phone}
+                  onChange={(event) => setPhone(event.target.value)}
+                  placeholder="09xx xxx xxx"
+                  pattern="(?:\\+84\\s?|0)[0-9\\s().-]{8,14}"
+                  title="Nhập số điện thoại Việt Nam hợp lệ."
+                  required
+                  minLength={9}
+                  maxLength={20}
+                />
+              </div>
+            )}
             <div className="grid gap-4 sm:grid-cols-3">
               <div>
                 <Label htmlFor="profile-province">Tỉnh / thành phố</Label>
-                <Input id="profile-province" className="mt-2" value={province} onChange={(event) => setProvince(event.target.value)} />
+                <Select value={province || undefined} onValueChange={(value) => { setProvince(value); setDistricts([]); setWards([]); setDistrict(""); setWard(""); setAddressLoadError(null); }}>
+                  <SelectTrigger id="profile-province" className="mt-2"><SelectValue placeholder="Chọn tỉnh/thành phố" /></SelectTrigger>
+                  <SelectContent>{provinces.map((item) => <SelectItem key={item.code} value={item.name}>{item.type} {item.name}</SelectItem>)}</SelectContent>
+                </Select>
               </div>
               <div>
                 <Label htmlFor="profile-district">Quận / huyện</Label>
-                <Input id="profile-district" className="mt-2" value={district} onChange={(event) => setDistrict(event.target.value)} />
+                <Select value={district || undefined} onValueChange={(value) => { setDistrict(value); setWards([]); setWard(""); setAddressLoadError(null); }} disabled={!province || !districts.length}>
+                  <SelectTrigger id="profile-district" className="mt-2"><SelectValue placeholder="Chọn quận/huyện" /></SelectTrigger>
+                  <SelectContent>{districts.map((item) => <SelectItem key={item.code} value={item.name}>{item.type} {item.name}</SelectItem>)}</SelectContent>
+                </Select>
               </div>
               <div>
                 <Label htmlFor="profile-ward">Phường / xã</Label>
-                <Input id="profile-ward" className="mt-2" value={ward} onChange={(event) => setWard(event.target.value)} />
+                <Select value={ward || undefined} onValueChange={setWard} disabled={!district || !wards.length}>
+                  <SelectTrigger id="profile-ward" className="mt-2"><SelectValue placeholder="Chọn phường/xã" /></SelectTrigger>
+                  <SelectContent>{wards.map((item) => <SelectItem key={item.code} value={item.name}>{item.type} {item.name}</SelectItem>)}</SelectContent>
+                </Select>
               </div>
             </div>
+            <div>
+              <Label htmlFor="profile-address">Số nhà, tên đường</Label>
+              <Input id="profile-address" className="mt-2" value={address} onChange={(event) => setAddress(event.target.value)} placeholder="Ví dụ: 12 Nguyễn Trãi" maxLength={500} required />
+              <p className="mt-1.5 text-[11px] text-muted-foreground">Chọn địa chỉ hành chính trong danh sách phía trên; nhập số nhà và tên đường tại đây.</p>
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                Danh mục địa chỉ: <a href="https://www.tinhthanhpho.com/" target="_blank" rel="noreferrer" className="underline">TinhThanhPho.com</a>
+              </p>
+            </div>
+            {addressLoadError && <p role="alert" className="text-sm text-destructive">{addressLoadError}</p>}
             <div className="flex items-center justify-end border-t border-border pt-5">
-              <Button type="submit" disabled={saving}>{saving ? "Đang lưu..." : "Lưu thông tin cá nhân"} <CheckCircle2 className="h-4 w-4" /></Button>
+              <Button type="submit" disabled={saving || Boolean(addressLoadError) || !provinces.length || !districts.length || !wards.length}>{saving ? "Đang lưu..." : "Lưu thông tin cá nhân"} <CheckCircle2 className="h-4 w-4" /></Button>
             </div>
           </form>
         </TabsContent>

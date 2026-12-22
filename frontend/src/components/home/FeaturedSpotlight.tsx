@@ -5,7 +5,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { CountdownRing } from "@/components/shared/CountdownRing";
-import { HashChip } from "@/components/shared/HashChip";
 import { PrizeArt } from "@/components/shared/PrizeArt";
 import { useLottery } from "@/store/lottery";
 import { formatNumber, formatPoints } from "@/lib/format";
@@ -114,7 +113,6 @@ export function FeaturedSpotlight({ program }: { program?: Program }) {
       </div>
 
       <div className="relative mt-5 flex flex-wrap items-center gap-3 border-t border-border pt-4">
-        <HashChip label="Commitment đã công bố" value={program.commitHash} className="flex-1" />
         <span className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
           <Clock className="h-3.5 w-3.5" />
           Quay sau khi khoá bán

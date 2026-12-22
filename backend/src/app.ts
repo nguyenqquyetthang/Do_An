@@ -75,8 +75,8 @@ const programSchema = z.object({
   rules: z.string().max(10000).optional(),
   ticketPrice: z.number().nonnegative(),
   totalTickets: z.number().int().positive(),
-  startTime: z.string().datetime().optional(),
-  endTime: z.string().datetime().optional(),
+  startTime: z.string().datetime(),
+  endTime: z.string().datetime(),
   drawTime: z.string().datetime().optional(),
   status: z.enum([
     'draft', 'pending_review', 'rejected', 'upcoming', 'active', 'ended',
@@ -144,6 +144,24 @@ export async function syncProgramStatuses() {
   if (isSyncing) return;
   isSyncing = true;
   try {
+    await pool.query(`
+      WITH expired_programs AS (
+        UPDATE lottery_programs
+        SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP
+        WHERE status = 'pending_review'
+          AND start_time IS NOT NULL
+          AND start_time <= CURRENT_TIMESTAMP
+        RETURNING program_id
+      )
+      INSERT INTO audit_logs (action, entity_type, entity_id, new_data)
+      SELECT 'AUTO_CANCEL_UNAPPROVED', 'PROGRAM', program_id::text,
+             jsonb_build_object(
+               'status', 'cancelled',
+               'reason', 'Thời gian mở bán đã qua trước khi chương trình được duyệt.'
+             )
+      FROM expired_programs;
+    `);
+
     // Tự động chuyển 'upcoming' / 'published' sang 'active' khi start_time <= CURRENT_TIMESTAMP
     // Sử dụng câu lệnh UPDATE nguyên tử của PostgreSQL (Row-level lock) để tránh race condition
     await pool.query(`
@@ -270,14 +288,18 @@ app.get('/api/programs/:programId', asyncRoute(async (request, response) => {
 }));
 
 app.get('/api/programs/:programId/tickets', asyncRoute(async (request, response) => {
+  await syncProgramStatuses();
   const result = await pool.query(
     `SELECT ticket_id, ticket_number, price, status, held_until
      FROM lottery_tickets
      WHERE program_id IN (
        SELECT p.program_id FROM lottery_programs p
-       WHERE p.program_id::text = $1
-          OR LPAD(p.program_id::text, 3, '0') = $1
-          OR p.program_code = $1
+       WHERE (
+         p.program_id::text = $1
+         OR LPAD(p.program_id::text, 3, '0') = $1
+         OR p.program_code = $1
+       )
+         AND p.status IN ('upcoming', 'active', 'ended', 'published', 'closed', 'completed')
      )
      ORDER BY ticket_number`,
     [request.params.programId],
@@ -292,16 +314,19 @@ app.post('/api/programs/:programId/hold', requireAuth, requireBuyer, asyncRoute(
   try {
     await client.query('BEGIN');
     const buyer = await client.query(
-      `SELECT email_verified, phone, address, preferred_contact_method
+      `SELECT email_verified, phone, address, province, district, ward, preferred_contact_method
        FROM users WHERE user_id = $1`,
       [request.user?.userId],
     );
     const buyerProfile = buyer.rows[0];
     if (
       !buyerProfile?.email_verified
-      || !buyerProfile.phone?.trim()
       || !buyerProfile.address?.trim()
+      || !buyerProfile.province?.trim()
+      || !buyerProfile.district?.trim()
+      || !buyerProfile.ward?.trim()
       || !buyerProfile.preferred_contact_method
+      || (buyerProfile.preferred_contact_method !== 'email' && !buyerProfile.phone?.trim())
     ) {
       await client.query('ROLLBACK');
       response.status(403).json({ error: 'Xác minh Gmail và hoàn thiện hồ sơ trước khi chọn vé.' });
@@ -345,7 +370,7 @@ app.post('/api/orders', requireAuth, requireBuyer, asyncRoute(async (request, re
   try {
     await client.query('BEGIN');
     const buyer = await client.query(
-      `SELECT email_verified, phone, address, preferred_contact_method
+      `SELECT email_verified, phone, address, province, district, ward, preferred_contact_method
        FROM users WHERE user_id = $1`,
       [request.user?.userId],
     );
@@ -356,12 +381,15 @@ app.post('/api/orders', requireAuth, requireBuyer, asyncRoute(async (request, re
       return;
     }
     if (
-      !buyerProfile.phone?.trim()
-      || !buyerProfile.address?.trim()
+      !buyerProfile.address?.trim()
+      || !buyerProfile.province?.trim()
+      || !buyerProfile.district?.trim()
+      || !buyerProfile.ward?.trim()
       || !buyerProfile.preferred_contact_method
+      || (buyerProfile.preferred_contact_method !== 'email' && !buyerProfile.phone?.trim())
     ) {
       await client.query('ROLLBACK');
-      response.status(403).json({ error: 'Hãy hoàn thiện số điện thoại, địa chỉ và phương thức liên lạc trước khi mua vé.' });
+      response.status(403).json({ error: 'Hãy hoàn thiện thông tin liên hệ và địa chỉ trước khi mua vé.' });
       return;
     }
     const tickets = await client.query(
@@ -1518,6 +1546,10 @@ app.post('/api/admin/programs', requireAuth, requireProgramManager, asyncRoute(a
     path: ['imageUrl'],
     message: 'Chỉ chọn một ảnh hoặc một video cho giải thưởng.',
   }).parse(request.body);
+  if (new Date(input.endTime).getTime() <= new Date(input.startTime).getTime()) {
+    response.status(400).json({ error: 'Thời gian khoá bán phải sau thời gian mở bán.' });
+    return;
+  }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -1560,12 +1592,16 @@ app.patch('/api/organizer/programs/:programId', requireAuth, requireProgramManag
     rules: z.string().max(10000).optional(),
     ticketPrice: z.number().positive(),
     totalTickets: z.number().int().positive(),
-    startTime: z.string().datetime().optional(),
-    endTime: z.string().datetime().optional(),
+    startTime: z.string().datetime(),
+    endTime: z.string().datetime(),
     drawTime: z.string().datetime().optional(),
     prizeName: z.string().trim().min(1).max(200),
     prizeValue: z.number().positive(),
   }).parse(request.body);
+  if (new Date(input.endTime).getTime() <= new Date(input.startTime).getTime()) {
+    response.status(400).json({ error: 'Thời gian khoá bán phải sau thời gian mở bán.' });
+    return;
+  }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -1632,8 +1668,9 @@ app.patch('/api/admin/programs/:programId/status', requireAuth, requireAdmin, as
     return;
   }
   if (input.status === 'upcoming' || input.status === 'active') {
+    await syncProgramStatuses();
     const review = await pool.query(
-      `SELECT p.status,
+      `SELECT p.status, p.start_time,
               EXISTS (
                 SELECT 1 FROM program_draw_operators a
                 WHERE a.program_id = p.program_id
@@ -1649,6 +1686,10 @@ app.patch('/api/admin/programs/:programId/status', requireAuth, requireAdmin, as
       response.status(409).json({ error: 'Chỉ chương trình đang chờ duyệt mới có thể được duyệt.' });
       return;
     }
+    if (!review.rows[0].start_time || new Date(review.rows[0].start_time).getTime() <= Date.now()) {
+      response.status(409).json({ error: 'Đã quá thời gian mở bán; chương trình không thể được duyệt.' });
+      return;
+    }
     if (!review.rows[0].has_operator) {
       response.status(409).json({ error: 'Vui lòng phân công ban tổ chức quay thưởng trước khi duyệt.' });
       return;
@@ -1657,8 +1698,9 @@ app.patch('/api/admin/programs/:programId/status', requireAuth, requireAdmin, as
   const result = await pool.query(
     `UPDATE lottery_programs
      SET status = CASE
-           WHEN $1 = 'upcoming' AND start_time IS NOT NULL AND start_time <= CURRENT_TIMESTAMP AND (end_time IS NULL OR end_time > CURRENT_TIMESTAMP) THEN 'active'
-           WHEN $1 = 'upcoming' AND end_time IS NOT NULL AND end_time <= CURRENT_TIMESTAMP THEN 'ended'
+           WHEN $1 IN ('upcoming', 'active') AND start_time > CURRENT_TIMESTAMP THEN 'upcoming'
+           WHEN $1 IN ('upcoming', 'active') AND end_time IS NOT NULL AND end_time <= CURRENT_TIMESTAMP THEN 'ended'
+           WHEN $1 IN ('upcoming', 'active') THEN 'active'
            ELSE $1
          END,
          rejection_reason = CASE WHEN $1 = 'rejected' THEN $3 ELSE NULL END,
@@ -1667,11 +1709,12 @@ app.patch('/api/admin/programs/:programId/status', requireAuth, requireAdmin, as
          published_at = CASE WHEN $1 IN ('upcoming', 'active') THEN CURRENT_TIMESTAMP ELSE published_at END,
          updated_at = CURRENT_TIMESTAMP
      WHERE program_id = $2
+       AND ($1 NOT IN ('upcoming', 'active') OR (status = 'pending_review' AND start_time > CURRENT_TIMESTAMP))
      RETURNING *`,
     [input.status, request.params.programId, input.rejectionReason ?? null, request.user?.userId],
   );
   if (!result.rows[0]) {
-    response.status(404).json({ error: 'Không tìm thấy chương trình.' });
+    response.status(409).json({ error: 'Chương trình đã hết hạn hoặc không còn chờ duyệt.' });
     return;
   }
   await pool.query(

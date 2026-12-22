@@ -71,6 +71,45 @@ Organizer có thể tải ảnh tối đa 10MB và video tối đa 100MB khi t�
 Backend stream tệp lên Cloudinary; URL HTTPS trả về được lưu cùng giải thưởng
 trong PostgreSQL. Credential Cloudinary chỉ được đọc từ `.env` phía backend.
 
+## Chạy toàn bộ ứng dụng bằng Docker
+
+Cài Docker Desktop (Windows/macOS) hoặc Docker Engine kèm Docker Compose, sau đó
+tạo file `.env` từ mẫu:
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```
+
+Trong `.env`, thay `DB_PASSWORD` và `JWT_SECRET` bằng giá trị riêng. Bổ sung hoặc
+cập nhật `DOCKER_DATABASE_URL` để dùng cùng thông tin đăng nhập và database với
+các biến `DB_*`, nhưng dùng hostname `db`; mã hóa ký tự đặc biệt trong mật khẩu
+theo chuẩn URL. Ví dụ:
+
+```dotenv
+DOCKER_DATABASE_URL=postgresql://postgres:your_password@db:5432/lottery_distribution
+```
+
+Với triển khai có tên miền, đặt `DOCKER_FRONTEND_ORIGIN` thành origin đầy đủ,
+ví dụ `https://luckydraw.example.com`. SMTP và Cloudinary là tùy chọn; cần cấu
+hình các biến tương ứng nếu sử dụng gửi email hoặc tải ảnh/video.
+
+Khởi động dịch vụ:
+
+```powershell
+docker compose up --build -d
+```
+
+Mở `http://localhost:8080` (hoặc cổng đặt trong `APP_PORT`). Nginx phục vụ
+frontend, chuyển tiếp `/api` đến backend; PostgreSQL chỉ được truy cập trong
+mạng Docker. Trạng thái dịch vụ có thể xem bằng `docker compose ps`, nhật ký bằng
+`docker compose logs -f`.
+
+Schema ban đầu và các migration hiện có được áp dụng tự động **chỉ khi volume
+PostgreSQL được tạo lần đầu**. Dữ liệu nằm trong volume `postgres_data` và được
+giữ lại khi dừng hoặc dựng lại container. Không xóa volume nếu cần giữ dữ liệu;
+với database đã tồn tại, hãy tự áp dụng migration còn thiếu trước khi chạy bản
+ứng dụng mới.
+
 ### Tài khoản và phân quyền
 
 Người dùng chỉ có thể tự đăng ký tài khoản **người mua vé số (`USER`)**:

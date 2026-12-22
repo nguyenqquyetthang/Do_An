@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { ExternalLink, Trophy, UserRound } from "lucide-react";
+import { Trophy, UserRound } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -85,7 +85,6 @@ const WinnersPage = () => {
                 <TableHead className="text-[12px] uppercase tracking-[0.08em]">Người trúng</TableHead>
                 <TableHead className="text-[12px] uppercase tracking-[0.08em]">Giá trị</TableHead>
                 <TableHead className="text-[12px] uppercase tracking-[0.08em]">Trạng thái</TableHead>
-                <TableHead className="text-right text-[12px] uppercase tracking-[0.08em]">Kết quả</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -118,14 +117,6 @@ const WinnersPage = () => {
                           ? "Đã nhận thưởng"
                           : "Chờ xác nhận"}
                     </Badge>
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <Button asChild size="sm" variant="ghost">
-                      <Link to={`/xac-minh/${program.id}`}>
-                        Xác minh
-                        <ExternalLink className="h-3.5 w-3.5" />
-                      </Link>
-                    </Button>
                   </TableCell>
                 </TableRow>
               ))}

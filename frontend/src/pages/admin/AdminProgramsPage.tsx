@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Edit3, ExternalLink, Lock, PlayCircle, PlusCircle, Send, Wand2, XCircle } from "lucide-react";
+import { Edit3, ExternalLink, Lock, PlayCircle, PlusCircle, Send, XCircle } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -60,12 +60,14 @@ const AdminProgramsPage = () => {
             ? "Xem xét hồ sơ, duyệt chuyển sang sắp diễn ra hoặc từ chối kèm lý do."
             : "Tạo bản nháp, gửi duyệt, theo dõi trạng thái và doanh số chương trình."}
         />
-        <Button asChild>
-          <Link to="/quan-tri/chuong-trinh/tao-moi">
-            <PlusCircle className="h-4 w-4" />
-            Tạo chương trình
-          </Link>
-        </Button>
+        {currentUser?.role === "ORGANIZER" && (
+          <Button asChild>
+            <Link to="/quan-tri/chuong-trinh/tao-moi">
+              <PlusCircle className="h-4 w-4" />
+              Tạo chương trình
+            </Link>
+          </Button>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card p-4 shadow-e1">
@@ -82,6 +84,7 @@ const AdminProgramsPage = () => {
             <SelectItem value="active">Đang diễn ra</SelectItem>
             <SelectItem value="ended">Đã kết thúc</SelectItem>
             <SelectItem value="closed">Đã khoá bán</SelectItem>
+            <SelectItem value="cancelled">Đã huỷ</SelectItem>
             <SelectItem value="published">Đã công bố</SelectItem>
             <SelectItem value="suspended">Tạm dừng</SelectItem>
           </SelectContent>
@@ -223,14 +226,6 @@ const AdminProgramsPage = () => {
                         >
                           <Lock className="h-3.5 w-3.5" />
                           Khoá bán
-                        </Button>
-                      )}
-                      {(program.status === "ended" || program.status === "closed" || program.status === "published") && (
-                        <Button asChild size="sm" variant="subtle">
-                          <Link to={`/quan-tri/quay-so?program=${program.id}`}>
-                            <Wand2 className="h-3.5 w-3.5" />
-                            Bàn quay số
-                          </Link>
                         </Button>
                       )}
                       <Button asChild size="sm" variant="ghost">

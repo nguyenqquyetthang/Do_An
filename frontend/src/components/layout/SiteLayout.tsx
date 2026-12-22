@@ -226,8 +226,7 @@ export function SiteFooter() {
         <div>
           <BrandMark />
           <p className="mt-4 max-w-sm text-[13px] leading-relaxed text-muted-foreground">
-            Nền tảng quay số trực tuyến công bố commitment trước khi mở bán và public seed sau khi khoá
-            bán, cho phép bất kỳ ai tái kiểm chứng kết quả bằng SHA-256.
+            Nền tảng quay số trực tuyến giúp bạn khám phá chương trình và theo dõi kết quả.
           </p>
         </div>
         {[
@@ -244,15 +243,12 @@ export function SiteFooter() {
             links: [
               { label: "Kết quả quay số", to: "/ket-qua" },
               { label: "Người trúng thưởng", to: "/nguoi-thang" },
-              { label: "Xác minh kết quả", to: "/ket-qua" },
             ],
           },
           {
             title: "Nhà tổ chức",
             links: [
               { label: "Bảng điều khiển", to: "/quan-tri" },
-              { label: "Tạo chương trình", to: "/quan-tri/chuong-trinh/tao-moi" },
-              { label: "Bàn quay số", to: "/quan-tri/quay-so" },
             ],
           },
         ].map((group) => (

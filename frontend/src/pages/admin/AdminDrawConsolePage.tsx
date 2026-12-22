@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Navigate, useSearchParams } from "react-router-dom";
 import {
   CheckCircle2,
   ClipboardCheck,
@@ -571,7 +571,9 @@ const AdminDrawConsolePage = () => {
   const { currentUser } = useLottery();
   return currentUser?.role === "DRAW_OPERATOR"
     ? <OperatorResultEntry />
-    : <AutomatedDrawConsolePage />;
+    : currentUser?.role === "ADMIN"
+      ? <Navigate to="/quan-tri" replace />
+      : <Navigate to="/dang-nhap" replace />;
 };
 
 export default AdminDrawConsolePage;

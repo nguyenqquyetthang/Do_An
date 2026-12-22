@@ -81,7 +81,12 @@ const LoginPage = () => {
       const roleTarget = result.userRole === "ADMIN" || result.userRole === "ORGANIZER" || result.userRole === "DRAW_OPERATOR"
         ? "/quan-tri"
         : "/";
-      navigate(next ?? roleTarget, { replace: true });
+      const requestedTarget = next?.startsWith("/") && !next.startsWith("//") ? next : null;
+      const isAdminTarget = requestedTarget === "/quan-tri" || requestedTarget?.startsWith("/quan-tri/");
+      const target = requestedTarget && (!isAdminTarget || result.userRole !== "USER")
+        ? requestedTarget
+        : roleTarget;
+      navigate(target, { replace: true });
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : "Không thể hoàn tất yêu cầu.");
     } finally {
@@ -418,17 +423,12 @@ const LoginPage = () => {
           </>
         )}
 
-        <p className="mt-5 rounded-md border border-border bg-card px-4 py-3 text-[12px] leading-relaxed text-muted-foreground">
-          Tài khoản <span className="font-mono-nums text-foreground">ADMIN</span> không thể tự đăng ký qua
-          giao diện; chỉ tài khoản được cấp trong cơ sở dữ liệu mới có quyền quản trị toàn hệ thống.
-        </p>
       </div>
 
       <div>
         <div className="mt-6 rounded-xl border border-border bg-secondary/30 p-5">
           <p className="text-[13px] leading-relaxed text-muted-foreground">
-            Thông tin đăng nhập được xác thực trực tiếp với PostgreSQL qua backend API. Mật khẩu không được
-            gửi hoặc kiểm tra trong frontend.
+            Backend xác thực thông tin đăng nhập với PostgreSQL; giao diện không tự kiểm tra mật khẩu.
           </p>
           <Button asChild variant="outline" size="sm" className="mt-4">
             <Link to="/chuong-trinh">Tiếp tục xem chương trình</Link>

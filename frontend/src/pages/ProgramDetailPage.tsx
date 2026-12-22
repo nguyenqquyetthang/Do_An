@@ -3,11 +3,9 @@ import {
   ArrowLeft,
   CalendarClock,
   CircleDollarSign,
-  Fingerprint,
   Hash,
   Info,
   ListOrdered,
-  ShieldCheck,
   Ticket,
   Timer,
   Trophy,
@@ -26,7 +24,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { CountdownText } from "@/components/shared/CountdownText";
-import { HashChip } from "@/components/shared/HashChip";
 import { PrizeArt } from "@/components/shared/PrizeArt";
 import { ProgramStatusBadge } from "@/components/shared/StatusBadge";
 import { useLottery } from "@/store/lottery";
@@ -136,31 +133,15 @@ const ProgramDetailPage = () => {
 
             <div className="rounded-xl border border-border bg-card p-6 shadow-e1">
               <h2 className="flex items-center gap-2 text-lg font-bold tracking-[-0.01em]">
-                <Fingerprint className="h-4 w-4 text-gold" />
-                Cách quay số
+                <Trophy className="h-4 w-4 text-gold" />
+                Hình thức quay số
               </h2>
               <p className="mt-4 text-[13px] leading-relaxed text-muted-foreground">{program.drawMethod}</p>
-              <div className="mt-4 space-y-3">
-                <HashChip label="Commitment (công bố trước khi mở bán)" value={program.commitHash} />
-                <HashChip
-                  label="Public seed"
-                  value={program.publicSeed ?? "Chưa công bố — sẽ công bố sau khi khoá bán"}
-                  tone={program.publicSeed ? "verified" : "default"}
-                />
-              </div>
               <div className="mt-4 flex flex-wrap gap-3">
                 {program.status === "published" ? (
-                  <>
-                    <Button asChild variant="verified" size="sm">
-                      <Link to={`/xac-minh/${program.id}`}>
-                        <ShieldCheck className="h-3.5 w-3.5" />
-                        Xác minh kết quả
-                      </Link>
-                    </Button>
-                    <Button asChild variant="outline" size="sm">
-                      <Link to={`/ket-qua/${program.id}`}>Xem kết quả</Link>
-                    </Button>
-                  </>
+                  <Button asChild variant="outline" size="sm">
+                    <Link to={`/ket-qua/${program.id}`}>Xem kết quả</Link>
+                  </Button>
                 ) : (
                   <p className="flex items-center gap-2 text-[12px] text-muted-foreground">
                     <Info className="h-3.5 w-3.5" />

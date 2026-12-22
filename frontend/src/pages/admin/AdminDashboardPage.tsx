@@ -10,7 +10,6 @@ import {
   Ticket,
   TrendingUp,
   Users,
-  Wand2,
 } from "lucide-react";
 import {
   Bar,
@@ -93,20 +92,14 @@ const AdminDashboardPage = () => {
             Tổng quan hoạt động của toàn bộ chương trình quay số do bạn tổ chức.
           </p>
         </div>
-        <div className="flex flex-wrap gap-3">
+        {currentUser?.role === "ORGANIZER" && (
           <Button asChild>
             <Link to="/quan-tri/chuong-trinh/tao-moi">
               <PlusCircle className="h-4 w-4" />
               Tạo chương trình
             </Link>
           </Button>
-          <Button asChild variant="outline">
-            <Link to="/quan-tri/quay-so">
-              <Wand2 className="h-4 w-4" />
-              Bàn quay số
-            </Link>
-          </Button>
-        </div>
+        )}
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -276,9 +269,6 @@ const AdminDashboardPage = () => {
                     <div className="flex justify-end gap-2">
                       <Button asChild size="sm" variant="ghost">
                         <Link to={`/chuong-trinh/${program.id}`}>Xem</Link>
-                      </Button>
-                      <Button asChild size="sm" variant="subtle">
-                        <Link to="/quan-tri/quay-so">Quay số</Link>
                       </Button>
                     </div>
                   </TableCell>

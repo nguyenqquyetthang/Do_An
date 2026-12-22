@@ -1,9 +1,8 @@
 import { Link } from "react-router-dom";
-import { Fingerprint, ShieldCheck, Trophy } from "lucide-react";
+import { Trophy } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { HashChip } from "@/components/shared/HashChip";
 import { ProgramStatusBadge } from "@/components/shared/StatusBadge";
 import { formatDateTime } from "@/lib/format";
 import { useLottery } from "@/store/lottery";
@@ -14,8 +13,6 @@ const ResultsPage = () => {
     .filter((program) => program.status === "published" || program.status === "closed")
     .sort((a, b) => new Date(b.endAt).getTime() - new Date(a.endAt).getTime());
 
-  const published = finished.filter((program) => program.status === "published");
-
   return (
     <div className="container py-10">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -25,9 +22,9 @@ const ResultsPage = () => {
             Kết quả được công bố theo hình thức quay của từng chương trình và đối chiếu với vé đã thanh toán.
           </p>
         </div>
-        <Badge variant="verified">
-          <ShieldCheck className="h-3 w-3" />
-          {published.length} chương trình đã công bố
+        <Badge variant="soft">
+          <Trophy className="h-3 w-3" />
+          {finished.filter((program) => program.status === "published").length} chương trình đã công bố
         </Badge>
       </div>
 
@@ -58,14 +55,6 @@ const ResultsPage = () => {
                         Xem kết quả
                       </Link>
                     </Button>
-                    {program.publicSeed ? (
-                      <Button asChild size="sm" variant="verified">
-                        <Link to={`/xac-minh/${program.id}`}>
-                          <Fingerprint className="h-3.5 w-3.5" />
-                          Xác minh
-                        </Link>
-                      </Button>
-                    ) : null}
                   </>
                 ) : (
                   <Badge variant="warning">Đã khoá bán — chờ tạo kết quả</Badge>
@@ -94,15 +83,7 @@ const ResultsPage = () => {
               </div>
             ) : null}
 
-            {program.publicSeed ? (
-              <div className="mt-5 grid gap-3 lg:grid-cols-[1fr_1fr_auto]">
-                <HashChip label="Commitment" value={program.commitHash} />
-                <HashChip label="Public seed" value={program.publicSeed} tone="verified" />
-                <Button asChild variant="subtle">
-                  <Link to={`/xac-minh/${program.id}`}>Tái kiểm chứng</Link>
-                </Button>
-              </div>
-            ) : program.drawResults?.length ? (
+            {program.drawResults?.length ? (
               <p className="mt-5 text-xs text-muted-foreground">
                 Số công bố đã được đối chiếu với danh sách vé thanh toán của chương trình.
               </p>

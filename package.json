@@ -10,7 +10,11 @@
     "build": "tsc -b && vite build",
     "build:api": "tsc -p backend/tsconfig.json",
     "start:api": "node backend/dist/server.js",
-    "preview": "vite preview --host 0.0.0.0"
+    "preview": "vite preview --host 0.0.0.0",
+    "test:unit": "tsx --test tests/unit/auth-middleware.test.ts tests/unit/email-service.test.ts",
+    "test:security": "tsx --test tests/security/authorization.test.ts",
+    "test:integration": "tsx --test tests/integration/api-smoke.test.ts",
+    "test": "npm run test:unit && npm run test:security && npm run test:integration"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.1",

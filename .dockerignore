@@ -1,0 +1,13 @@
+.git
+.env
+.env.*
+!.env.example
+node_modules
+**/node_modules
+dist
+**/dist
+*.tsbuildinfo
+backend/uploads
+tests
+docs
+demo

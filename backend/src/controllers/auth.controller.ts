@@ -79,6 +79,30 @@ const profileSchema = z.object({
   preferredContactMethod: z.enum(['email', 'phone', 'zalo']).optional(),
 });
 
+function hasCompleteBuyerProfile(user: {
+  email_verified: boolean;
+  phone?: string | null;
+  address?: string | null;
+  province?: string | null;
+  district?: string | null;
+  ward?: string | null;
+  preferred_contact_method?: string | null;
+}) {
+  return Boolean(
+    user.email_verified
+    && user.address?.trim()
+    && user.province?.trim()
+    && user.district?.trim()
+    && user.ward?.trim()
+    && user.preferred_contact_method
+    && (user.preferred_contact_method === 'email' || user.phone?.trim()),
+  );
+}
+
+function isValidVietnamesePhone(phone: string) {
+  return /^(?:\+84|0)\d{9}$/.test(phone.replace(/[\s().-]/g, ''));
+}
+
 type SecurityOtpPurpose =
   | 'change_username'
   | 'change_password'
@@ -346,7 +370,8 @@ export async function login(request: AuthenticatedRequest, response: Response) {
   const input = loginSchema.parse(request.body);
   const result = await pool.query(
     `SELECT u.user_id, u.username, u.email, u.full_name, u.password_hash, u.status,
-            u.email_verified, u.phone, u.address, u.preferred_contact_method, r.role_name
+            u.email_verified, u.phone, u.address, u.province, u.district, u.ward,
+            u.preferred_contact_method, r.role_name
      FROM users u JOIN roles r ON r.role_id = u.role_id
      WHERE LOWER(u.email) = LOWER($1) OR u.username = $1
      ORDER BY CASE WHEN LOWER(u.email) = LOWER($1) THEN 0 ELSE 1 END
@@ -374,8 +399,11 @@ export async function login(request: AuthenticatedRequest, response: Response) {
       fullName: user.full_name,
       phone: user.phone,
       address: user.address,
+      province: user.province,
+      district: user.district,
+      ward: user.ward,
       preferredContactMethod: user.preferred_contact_method,
-      profileComplete: Boolean(user.phone?.trim() && user.address?.trim() && user.preferred_contact_method),
+      profileComplete: user.role_name !== 'USER' || hasCompleteBuyerProfile(user),
       role: user.role_name,
     },
     token: issueToken(user.user_id, user.role_name),
@@ -410,10 +438,7 @@ export async function me(request: AuthenticatedRequest, response: Response) {
       district: user.district,
       ward: user.ward,
       preferredContactMethod: user.preferred_contact_method,
-      profileComplete: Boolean(
-        user.role_name !== 'USER'
-        || (user.email_verified && user.phone?.trim() && user.address?.trim() && user.preferred_contact_method),
-      ),
+      profileComplete: user.role_name !== 'USER' || hasCompleteBuyerProfile(user),
       balance: 0,
       role: user.role_name,
     },
@@ -424,9 +449,17 @@ export async function updateProfile(request: AuthenticatedRequest, response: Res
   const input = profileSchema.parse(request.body);
   if (
     request.user?.role === 'USER'
-    && (!input.phone?.trim() || !input.address?.trim() || !input.preferredContactMethod)
+    && (
+      !input.address?.trim()
+      || !input.province?.trim()
+      || !input.district?.trim()
+      || !input.ward?.trim()
+      || !input.preferredContactMethod
+      || (input.preferredContactMethod !== 'email' && !input.phone?.trim())
+      || (input.preferredContactMethod !== 'email' && !isValidVietnamesePhone(input.phone ?? ''))
+    )
   ) {
-    response.status(400).json({ error: 'Vui lòng nhập số điện thoại, địa chỉ và phương thức liên lạc.' });
+    response.status(400).json({ error: 'Vui lòng nhập thông tin liên hệ và chọn đầy đủ địa chỉ hợp lệ.' });
     return;
   }
   const result = await pool.query(
@@ -436,7 +469,8 @@ export async function updateProfile(request: AuthenticatedRequest, response: Res
            preferred_contact_method = COALESCE($7, preferred_contact_method),
            updated_at = CURRENT_TIMESTAMP
        WHERE user_id = $8
-       RETURNING user_id, username, email, full_name, phone, address, province, district, ward, preferred_contact_method`,
+       RETURNING user_id, username, email, full_name, phone, address, province, district, ward,
+                 preferred_contact_method, email_verified`,
       [
         input.fullName, input.phone ?? '', input.address ?? '', input.province ?? '',
         input.district ?? '', input.ward ?? '', input.preferredContactMethod ?? null,
@@ -460,10 +494,7 @@ export async function updateProfile(request: AuthenticatedRequest, response: Res
     district: user.district,
     ward: user.ward,
     preferredContactMethod: user.preferred_contact_method,
-    profileComplete: Boolean(
-      request.user?.role !== 'USER'
-      || (user.phone?.trim() && user.address?.trim() && user.preferred_contact_method),
-    ),
+    profileComplete: request.user?.role !== 'USER' || hasCompleteBuyerProfile(user),
     role: request.user?.role ?? 'USER',
   } });
 }

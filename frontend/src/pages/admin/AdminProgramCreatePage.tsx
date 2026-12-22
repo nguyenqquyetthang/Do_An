@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
   CalendarClock,
@@ -83,6 +83,8 @@ const AdminProgramCreatePage = () => {
 
   const errors = useMemo(() => {
     const list: string[] = [];
+    const startTime = startAt ? new Date(startAt).getTime() : Number.NaN;
+    const endTime = endAt ? new Date(endAt).getTime() : Number.NaN;
     if (name.trim().length < 5) list.push("Tên chương trình cần tối thiểu 5 ký tự.");
     if (prizeName.trim().length < 3) list.push("Tên giải thưởng cần tối thiểu 3 ký tự.");
     if (prizeValueNumber <= 0) list.push("Giá trị giải thưởng phải lớn hơn 0.");
@@ -90,11 +92,19 @@ const AdminProgramCreatePage = () => {
     if (totalNumbersValue < 100) list.push("Tổng số vé tối thiểu là 100.");
     if (totalNumbersValue > 100_000) list.push("Tổng số vé tối đa là 100.000.");
     if (totalNumbersValue % 10 !== 0) list.push("Tổng số vé nên là bội số của 10 để chia dải số đẹp.");
-    if (new Date(endAt).getTime() <= new Date(startAt).getTime())
+    if (!Number.isFinite(startTime) || startTime <= Date.now())
+      list.push("Thời gian mở bán phải được chọn và nằm trong tương lai.");
+    if (!Number.isFinite(endTime))
+      list.push("Vui lòng chọn thời gian khoá bán.");
+    else if (Number.isFinite(startTime) && endTime <= startTime)
       list.push("Thời gian khoá bán phải sau thời gian mở bán.");
     if (secret.length < 16) list.push("Chuỗi bí mật cần tối thiểu 16 ký tự.");
     return list;
   }, [name, prizeName, prizeValueNumber, priceValue, totalNumbersValue, endAt, startAt, secret]);
+
+  if (currentUser?.role === "ADMIN") {
+    return <Navigate to="/quan-tri/chuong-trinh" replace />;
+  }
 
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
@@ -265,6 +275,9 @@ const AdminProgramCreatePage = () => {
                 <Input
                   id="start"
                   type="datetime-local"
+                  min={toLocalInput(Date.now())}
+                  step={60}
+                  required
                   value={startAt}
                   onChange={(event) => setStartAt(event.target.value)}
                   className="font-mono-nums"
@@ -277,6 +290,9 @@ const AdminProgramCreatePage = () => {
                 <Input
                   id="end"
                   type="datetime-local"
+                  min={startAt}
+                  step={60}
+                  required
                   value={endAt}
                   onChange={(event) => setEndAt(event.target.value)}
                   className="font-mono-nums"

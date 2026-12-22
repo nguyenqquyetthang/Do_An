@@ -140,7 +140,8 @@ function normalizeProgram(program: Program): Program {
     computedStatus === "published" ? "upcoming"
       : computedStatus === "drawing" ? "active"
       : computedStatus === "completed" ? "published"
-      : computedStatus === "closed" || computedStatus === "cancelled" ? "closed"
+      : computedStatus === "cancelled" ? "cancelled"
+      : computedStatus === "closed" ? "closed"
       : computedStatus === "suspended" ? "suspended"
       : computedStatus === "draft" || computedStatus === "pending_review" || computedStatus === "rejected"
         ? computedStatus
@@ -286,11 +287,14 @@ export function LotteryProvider({ children }: { children: ReactNode }) {
           users: [...previous.users.filter((item) => item.id !== normalizedUser.id), normalizedUser],
         }));
         setCurrentUserId(normalizedUser.id);
+        if (normalizedUser.role !== "USER") return;
         return api.myOrders().then((orders) => {
           setState((previous) => ({
             ...previous,
             orders: orders.map((order) => normalizeOrder(order, normalizedUser)),
           }));
+        }).catch((error: unknown) => {
+          console.error("Could not restore the signed-in buyer's orders.", error);
         });
       })
       .catch(() => {
