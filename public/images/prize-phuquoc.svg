@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420" fill="none">
+  <defs>
+    <linearGradient id="bg-sky" x1="0" y1="0" x2="640" y2="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0F2FE" />
+      <stop offset="55%" stop-color="#CCFBF1" />
+      <stop offset="100%" stop-color="#FEF3C7" />
+    </linearGradient>
+    <linearGradient id="sea" x1="0" y1="255" x2="640" y2="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#14B8A6" />
+      <stop offset="100%" stop-color="#0284C7" />
+    </linearGradient>
+    <linearGradient id="sun" x1="470" y1="60" x2="550" y2="140" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE047" />
+      <stop offset="100%" stop-color="#FB923C" />
+    </linearGradient>
+  </defs>
+
+  <rect width="640" height="420" fill="url(#bg-sky)" />
+
+  <!-- Sun -->
+  <circle cx="505" cy="105" r="46" fill="url(#sun)" />
+  <circle cx="505" cy="105" r="68" fill="#FDE047" fill-opacity="0.22" />
+
+  <!-- Clouds -->
+  <g fill="#FFFFFF" fill-opacity="0.88">
+    <rect x="90" y="78" width="96" height="28" rx="14" />
+    <circle cx="122" cy="78" r="18" />
+    <circle cx="148" cy="74" r="22" />
+    <rect x="275" y="108" width="76" height="22" rx="11" />
+    <circle cx="305" cy="106" r="16" />
+  </g>
+
+  <!-- Distant Island -->
+  <path d="M40 260 Q 135 205 235 260 Z" fill="#0F766E" fill-opacity="0.28" />
+
+  <!-- Ocean -->
+  <rect x="0" y="258" width="640" height="162" fill="url(#sea)" />
+  <path d="M0 285 Q 80 274 160 285 T 320 285 T 480 285 T 640 285" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="3" fill="none" />
+  <path d="M40 315 Q 120 304 200 315 T 360 315 T 520 315" stroke="#FFFFFF" stroke-opacity="0.25" stroke-width="3" fill="none" />
+
+  <!-- Sandy Beach & Resort Villa -->
+  <path d="M0 335 Q 210 310 410 365 L 640 420 L 0 420 Z" fill="#FDE68A" />
+  <rect x="95" y="218" width="126" height="72" rx="8" fill="#FFFFFF" />
+  <path d="M82 222 L158 176 L234 222 Z" fill="#F97316" />
+  <rect x="142" y="246" width="32" height="44" rx="4" fill="#0D9488" />
+  <rect x="108" y="242" width="22" height="22" rx="4" fill="#BAE6FD" />
+  <rect x="186" y="242" width="22" height="22" rx="4" fill="#BAE6FD" />
+
+  <!-- Palm Tree -->
+  <path d="M292 342 Q 285 265 310 205" stroke="#92400E" stroke-width="10" stroke-linecap="round" fill="none" />
+  <path d="M310 205 Q 268 185 250 212" stroke="#10B981" stroke-width="10" stroke-linecap="round" fill="none" />
+  <path d="M310 205 Q 315 162 345 178" stroke="#059669" stroke-width="10" stroke-linecap="round" fill="none" />
+  <path d="M310 205 Q 354 195 366 226" stroke="#10B981" stroke-width="10" stroke-linecap="round" fill="none" />
+
+  <!-- Airplane -->
+  <g transform="translate(385 112) rotate(-10)">
+    <path d="M0 14 L54 4 L72 10 L56 18 L0 14 Z" fill="#FFFFFF" />
+    <path d="M22 10 L36 -10 L44 -8 L35 9 Z" fill="#0EA5E9" />
+    <path d="M6 12 L-2 2 L6 2 L14 11 Z" fill="#0EA5E9" />
+  </g>
+</svg>

@@ -351,7 +351,7 @@ const AutomatedDrawConsolePage = () => {
         <Wand2 className="mx-auto h-8 w-8 text-muted-foreground" />
         <p className="mt-4 text-[15px] font-semibold">Chưa có chương trình nào sẵn sàng quay</p>
         <p className="mt-2 text-[13px] text-muted-foreground">
-          Khoá bán một chương trình đang mở để đưa vào bàn quay số.
+          Khoá bán một chương trình đang mở để đưa vào bàn công bố.
         </p>
       </div>
     );
@@ -363,8 +363,8 @@ const AutomatedDrawConsolePage = () => {
   return (
     <div className="space-y-6">
       <SectionHeading
-        eyebrow="Quay số & công bố"
-        title="Bàn quay số"
+        eyebrow="Xác thực & công bố"
+        title="Bàn công bố"
         description="Tạo kết quả tất định từ commitment và public seed, xem trước rồi mới công bố."
       />
 

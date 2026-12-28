@@ -30,7 +30,7 @@ export function StatCard({
     <div
       ref={ref}
       className={cn(
-        "group rounded-lg border border-border bg-card p-5 shadow-e1 transition-all duration-200 ease-standard hover:-translate-y-[2px] hover:border-gold/35 hover:shadow-e2",
+        "group relative overflow-hidden rounded-xl border border-border bg-card p-5 shadow-e1 transition-all duration-200 ease-standard hover:-translate-y-[2px] hover:border-primary/35 hover:shadow-e2",
         className,
       )}
     >
@@ -38,7 +38,7 @@ export function StatCard({
         <span className="text-[11px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
           {label}
         </span>
-        <span className="rounded-sm bg-secondary p-1.5 text-gold transition-colors duration-200 group-hover:bg-primary/15">
+        <span className="rounded-lg bg-primary/10 p-2 text-primary transition-colors duration-200 group-hover:bg-primary group-hover:text-primary-foreground">
           <Icon className="h-4 w-4" />
         </span>
       </div>

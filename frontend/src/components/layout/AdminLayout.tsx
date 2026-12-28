@@ -35,7 +35,7 @@ const adminNav: Array<{
   { to: "/quan-tri/kho-ve", label: "Kho vé", icon: Ticket, operatorOnly: false },
   { to: "/quan-tri/don-hang", label: "Đơn hàng", icon: Receipt, operatorOnly: false },
   { to: "/quan-tri/don-hang-nha-to-chuc", label: "Đơn chương trình", icon: Receipt, organizerOnly: true },
-  { to: "/quan-tri/quay-so", label: "Bàn quay số", icon: Wand2, operatorOnly: true },
+  { to: "/quan-tri/quay-so", label: "Bàn công bố", icon: Wand2, operatorOnly: true },
   { to: "/quan-tri/nguoi-thang", label: "Trao giải", icon: Trophy, operatorOnly: true },
   { to: "/quan-tri/nhat-ky", label: "Audit log", icon: FileClock, operatorOnly: false },
   { to: "/quan-tri/tai-khoan/nha-to-chuc", label: "Tạo nhà tổ chức", icon: UserPlus, adminOnly: true },
@@ -76,12 +76,22 @@ export function AdminLayout({ children }: { children?: React.ReactNode }) {
   };
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="relative min-h-screen bg-[#FFFDF9]/80">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 -z-10 bg-[#FFFDF9]"
+      >
+        <img
+          src="/images/hero-bg.svg"
+          alt=""
+          className="h-full w-full object-cover opacity-40"
+        />
+      </div>
       <div className="mx-auto flex w-full max-w-[1500px] gap-0 lg:gap-8 lg:px-8">
-        <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-border bg-card/40 py-6 lg:flex">
+        <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-border bg-card py-6 lg:flex">
           <div className="px-5">
             <BrandMark to="/quan-tri" />
-            <span className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-gold/30 bg-primary/12 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-gold">
+            <span className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-primary/25 bg-primary/10 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-primary">
               <ShieldAlert className="h-3 w-3" />
               Khu quản trị
             </span>

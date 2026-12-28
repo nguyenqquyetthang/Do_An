@@ -60,7 +60,7 @@ const ProgramsPage = () => {
     <div className="container py-10">
       <SectionHeading
         eyebrow="Danh sách chương trình"
-        title="Tất cả chương trình quay số"
+        title="Tất cả chương trình"
         description="Lọc theo trạng thái, giá trị giải thưởng và khoảng thời gian để tìm chương trình phù hợp."
       />
 

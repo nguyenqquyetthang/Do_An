@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420" fill="none">
+  <defs>
+    <linearGradient id="bg-tech" x1="0" y1="0" x2="640" y2="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0F2FE" />
+      <stop offset="55%" stop-color="#EEF2FF" />
+      <stop offset="100%" stop-color="#F8FAFC" />
+    </linearGradient>
+    <linearGradient id="phone-body" x1="230" y1="56" x2="410" y2="364" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#334155" />
+      <stop offset="50%" stop-color="#1E293B" />
+      <stop offset="100%" stop-color="#0F172A" />
+    </linearGradient>
+    <linearGradient id="phone-screen" x1="242" y1="70" x2="398" y2="350" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0D9488" />
+      <stop offset="45%" stop-color="#2563EB" />
+      <stop offset="100%" stop-color="#F97316" />
+    </linearGradient>
+    <linearGradient id="titan-rim" x1="224" y1="50" x2="416" y2="370" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#CBD5E1" />
+      <stop offset="50%" stop-color="#94A3B8" />
+      <stop offset="100%" stop-color="#E2E8F0" />
+    </linearGradient>
+  </defs>
+
+  <rect width="640" height="420" fill="url(#bg-tech)" />
+  <circle cx="510" cy="95" r="110" fill="#38BDF8" fill-opacity="0.18" />
+  <circle cx="130" cy="330" r="130" fill="#818CF8" fill-opacity="0.16" />
+
+  <!-- Shadow -->
+  <ellipse cx="320" cy="376" rx="95" ry="14" fill="#0F172A" fill-opacity="0.12" />
+
+  <!-- Phone Frame -->
+  <rect x="224" y="50" width="192" height="320" rx="34" fill="url(#titan-rim)" />
+  <rect x="229" y="55" width="182" height="310" rx="30" fill="url(#phone-body)" />
+  <rect x="239" y="65" width="162" height="290" rx="22" fill="url(#phone-screen)" />
+
+  <!-- Wallpaper glow inside screen -->
+  <circle cx="355" cy="145" r="65" fill="#FDE68A" fill-opacity="0.32" />
+  <circle cx="275" cy="280" r="75" fill="#5EEAD4" fill-opacity="0.28" />
+
+  <!-- Dynamic Island -->
+  <rect x="292" y="76" width="56" height="14" rx="7" fill="#0F172A" />
+
+  <!-- Camera Bump (subtle back phone peeking) -->
+  <g opacity="0.92">
+    <rect x="342" y="102" width="112" height="240" rx="26" fill="#CBD5E1" stroke="#94A3B8" stroke-width="2" />
+    <rect x="356" y="118" width="58" height="58" rx="14" fill="#94A3B8" fill-opacity="0.45" />
+    <circle cx="372" cy="134" r="10" fill="#1E293B" stroke="#E2E8F0" stroke-width="2" />
+    <circle cx="372" cy="160" r="10" fill="#1E293B" stroke="#E2E8F0" stroke-width="2" />
+    <circle cx="397" cy="147" r="10" fill="#1E293B" stroke="#E2E8F0" stroke-width="2" />
+    <circle cx="397" cy="126" r="4" fill="#FEF3C7" />
+  </g>
+
+  <!-- Re-layer main front phone on top -->
+  <rect x="210" y="48" width="188" height="316" rx="34" fill="url(#titan-rim)" />
+  <rect x="215" y="53" width="178" height="306" rx="30" fill="url(#phone-body)" />
+  <rect x="225" y="63" width="158" height="286" rx="22" fill="url(#phone-screen)" />
+  <circle cx="340" cy="140" r="60" fill="#FDE68A" fill-opacity="0.35" />
+  <circle cx="265" cy="275" r="72" fill="#5EEAD4" fill-opacity="0.32" />
+  <rect x="276" y="74" width="56" height="14" rx="7" fill="#0F172A" />
+  <rect x="278" y="336" width="52" height="4" rx="2" fill="#FFFFFF" fill-opacity="0.7" />
+</svg>

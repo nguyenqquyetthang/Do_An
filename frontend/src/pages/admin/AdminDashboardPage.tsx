@@ -89,7 +89,7 @@ const AdminDashboardPage = () => {
             {currentUser?.role === "ADMIN" ? "Bảng điều khiển quản trị" : "Bảng điều khiển nhà tổ chức"}
           </h1>
           <p className="mt-2 text-[13px] text-muted-foreground">
-            Tổng quan hoạt động của toàn bộ chương trình quay số do bạn tổ chức.
+            Tổng quan hoạt động của toàn bộ chương trình do bạn tổ chức.
           </p>
         </div>
         {currentUser?.role === "ORGANIZER" && (

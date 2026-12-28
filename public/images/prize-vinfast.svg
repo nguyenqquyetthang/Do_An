@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420" fill="none">
+  <defs>
+    <linearGradient id="bg-veh" x1="0" y1="0" x2="640" y2="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ECFDF5" />
+      <stop offset="55%" stop-color="#F0FDF4" />
+      <stop offset="100%" stop-color="#F5F3FF" />
+    </linearGradient>
+    <linearGradient id="scooter-body" x1="180" y1="140" x2="460" y2="300" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0D9488" />
+      <stop offset="100%" stop-color="#0F766E" />
+    </linearGradient>
+  </defs>
+
+  <rect width="640" height="420" fill="url(#bg-veh)" />
+  <circle cx="150" cy="110" r="110" fill="#34D399" fill-opacity="0.16" />
+  <circle cx="510" cy="310" r="120" fill="#A78BFA" fill-opacity="0.16" />
+
+  <!-- Ground shadow -->
+  <ellipse cx="320" cy="340" rx="190" ry="16" fill="#0F172A" fill-opacity="0.10" />
+
+  <!-- Rear Wheel -->
+  <circle cx="195" cy="285" r="48" fill="#1E293B" />
+  <circle cx="195" cy="285" r="28" fill="#CBD5E1" />
+  <circle cx="195" cy="285" r="12" fill="#475569" />
+
+  <!-- Front Wheel -->
+  <circle cx="450" cy="285" r="48" fill="#1E293B" />
+  <circle cx="450" cy="285" r="28" fill="#CBD5E1" />
+  <circle cx="450" cy="285" r="12" fill="#475569" />
+
+  <!-- Footboard & Frame -->
+  <path d="M235 288 L375 288 L415 215 L390 215 L360 272 L248 272 Z" fill="#1E293B" />
+
+  <!-- Front Fork -->
+  <path d="M402 158 L450 285" stroke="#94A3B8" stroke-width="14" stroke-linecap="round" />
+
+  <!-- Scooter Body -->
+  <path d="M155 238 C 165 202, 220 198, 275 212 L 265 272 L 195 272 C 168 272, 150 258, 155 238 Z" fill="url(#scooter-body)" />
+  <path d="M372 285 L 408 162 C 414 146, 434 146, 440 162 L 456 238 L 418 285 Z" fill="url(#scooter-body)" />
+
+  <!-- Seat -->
+  <path d="M178 206 C 195 190, 260 190, 282 204 C 288 208, 282 216, 270 216 L 184 214 C 174 214, 172 210, 178 206 Z" fill="#1E293B" />
+
+  <!-- Handlebar & Windshield -->
+  <path d="M386 122 L 414 148" stroke="#334155" stroke-width="10" stroke-linecap="round" />
+  <rect x="374" y="114" width="28" height="14" rx="7" fill="#0F172A" />
+  <circle cx="436" cy="176" r="12" fill="#FEF08A" stroke="#F59E0B" stroke-width="3" />
+
+  <!-- Eco Lightning Badge -->
+  <circle cx="226" cy="238" r="16" fill="#FFFFFF" fill-opacity="0.9" />
+  <path d="M228 228 L220 239 H226 L224 248 L232 237 H226 Z" fill="#0D9488" />
+</svg>

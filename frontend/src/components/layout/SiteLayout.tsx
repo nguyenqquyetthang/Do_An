@@ -41,11 +41,6 @@ export function BrandMark({ compact = false, to = "/" }: { compact?: boolean; to
         <span className="block text-[17px] font-extrabold tracking-[-0.02em]">
           Lucky<span className="text-gradient-gold">Draw</span>
         </span>
-        {!compact ? (
-          <span className="mt-0.5 block text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-            quay số minh bạch
-          </span>
-        ) : null}
       </span>
     </Link>
   );
@@ -61,7 +56,7 @@ export function SiteHeader() {
   const displayName = currentUser?.name?.trim() || currentUser?.email || "Người dùng";
 
   return (
-    <header className="sticky top-0 z-40 border-b border-border bg-background/85 shadow-inset-line backdrop-blur-xl">
+    <header className="sticky top-0 z-40 border-b border-border bg-white/90 backdrop-blur-xl">
       <div className="container flex h-16 items-center justify-between gap-6">
         <div className="flex items-center gap-8">
           <BrandMark />
@@ -73,10 +68,10 @@ export function SiteHeader() {
                 end={item.to === "/"}
                 className={({ isActive }) =>
                   cn(
-                    "rounded-sm px-3 py-2 text-[13px] font-medium transition-colors duration-150 ease-standard",
+                    "rounded-md px-3.5 py-2 text-[13px] font-medium transition-colors duration-150 ease-standard",
                     isActive
-                      ? "bg-secondary text-foreground"
-                      : "text-muted-foreground hover:bg-secondary/70 hover:text-foreground",
+                      ? "bg-primary/10 font-semibold text-primary"
+                      : "text-muted-foreground hover:bg-secondary/80 hover:text-foreground",
                   )
                 }
               >
@@ -103,7 +98,7 @@ export function SiteHeader() {
                 onClick={() => setMenuOpen((open) => !open)}
                 className="flex items-center gap-2.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-left transition-colors duration-150 ease-standard hover:border-gold/40"
               >
-                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-secondary text-[12px] font-bold text-gold">
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/10 text-[12px] font-bold text-primary">
                   {displayName.charAt(0).toUpperCase()}
                 </span>
                 <span className="hidden leading-tight sm:block">
@@ -132,7 +127,7 @@ export function SiteHeader() {
                       { to: "/don-hang", label: "Lịch sử đơn hàng", icon: Coins },
                       { to: "/giai-thuong", label: "Giải thưởng của tôi", icon: Trophy },
                       { to: "/thong-bao", label: "Thông báo", icon: Bell },
-                      { to: "/ket-qua", label: "Kết quả quay số", icon: Trophy },
+                      { to: "/ket-qua", label: "Bảng kết quả", icon: Trophy },
                     ].map((item) => (
                       <button
                         key={item.to}
@@ -226,7 +221,7 @@ export function SiteFooter() {
         <div>
           <BrandMark />
           <p className="mt-4 max-w-sm text-[13px] leading-relaxed text-muted-foreground">
-            Nền tảng quay số trực tuyến giúp bạn khám phá chương trình và theo dõi kết quả.
+            Nền tảng dự thưởng trực tuyến giúp bạn khám phá chương trình và theo dõi kết quả.
           </p>
         </div>
         {[
@@ -241,7 +236,7 @@ export function SiteFooter() {
           {
             title: "Minh bạch",
             links: [
-              { label: "Kết quả quay số", to: "/ket-qua" },
+              { label: "Bảng kết quả", to: "/ket-qua" },
               { label: "Người trúng thưởng", to: "/nguoi-thang" },
             ],
           },
@@ -303,7 +298,17 @@ export function SiteLayout({ children }: { children?: React.ReactNode }) {
   }
 
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className="relative flex min-h-screen flex-col">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 -z-10 bg-[#FFFDF9]"
+      >
+        <img
+          src="/images/hero-bg.svg"
+          alt=""
+          className="h-full w-full object-cover opacity-55"
+        />
+      </div>
       <SiteHeader />
       <main className="flex-1">{children ?? <Outlet />}</main>
       <SiteFooter />

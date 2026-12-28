@@ -28,6 +28,9 @@ export function CountdownRing({
   const urgent = remaining <= 30_000;
   const warning = remaining <= 120_000;
 
+  const durationText = formatDuration(remaining);
+  const dayMatch = durationText.match(/^(\d+\s+ngày)\s+(.+)$/);
+
   return (
     <div className={cn("flex flex-col items-center", className)}>
       <div className="relative" style={{ width: size, height: size }}>
@@ -51,20 +54,32 @@ export function CountdownRing({
             strokeDashoffset={circumference * (1 - progress)}
             className={cn(
               "stroke-current transition-[stroke-dashoffset] duration-1000 ease-linear",
-              urgent ? "text-destructive-text" : warning ? "text-warning" : "text-gold",
+              urgent ? "text-destructive-text" : warning ? "text-warning" : "text-primary",
             )}
           />
         </svg>
-        <div className="absolute inset-0 flex flex-col items-center justify-center">
-          <span
-            className={cn(
-              "font-mono-nums font-bold tabular-nums",
-              compact ? "text-lg" : "text-xl",
-              urgent ? "animate-tick text-destructive-text" : warning ? "text-warning" : "text-foreground",
-            )}
-          >
-            {formatDuration(remaining)}
-          </span>
+        <div className="absolute inset-0 flex flex-col items-center justify-center px-3 text-center">
+          {dayMatch ? (
+            <div
+              className={cn(
+                "font-mono-nums flex flex-col items-center leading-tight tabular-nums",
+                urgent ? "animate-tick text-destructive-text" : warning ? "text-warning" : "text-foreground",
+              )}
+            >
+              <span className={cn("font-bold", compact ? "text-base" : "text-lg")}>{dayMatch[1]}</span>
+              <span className="text-[12px] font-semibold text-muted-foreground">{dayMatch[2]}</span>
+            </div>
+          ) : (
+            <span
+              className={cn(
+                "font-mono-nums font-bold tabular-nums",
+                compact ? "text-base" : "text-lg",
+                urgent ? "animate-tick text-destructive-text" : warning ? "text-warning" : "text-foreground",
+              )}
+            >
+              {durationText}
+            </span>
+          )}
           {label ? (
             <span className="mt-1 text-[10px] uppercase tracking-[0.12em] text-muted-foreground">{label}</span>
           ) : null}

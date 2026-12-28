@@ -35,7 +35,7 @@ const MyTicketsPage = () => {
     return (
       <RequireLogin
         title="Đăng nhập để xem vé của bạn"
-        description="Toàn bộ số dự thưởng đã mua, mã đơn hàng và kết quả quay số hiển thị tại đây."
+        description="Toàn bộ số dự thưởng đã mua, mã đơn hàng và kết quả công bố hiển thị tại đây."
       />
     );
   }

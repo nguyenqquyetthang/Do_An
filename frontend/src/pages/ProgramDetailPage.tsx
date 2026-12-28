@@ -134,7 +134,7 @@ const ProgramDetailPage = () => {
             <div className="rounded-xl border border-border bg-card p-6 shadow-e1">
               <h2 className="flex items-center gap-2 text-lg font-bold tracking-[-0.01em]">
                 <Trophy className="h-4 w-4 text-gold" />
-                Hình thức quay số
+                Hình thức chọn thưởng
               </h2>
               <p className="mt-4 text-[13px] leading-relaxed text-muted-foreground">{program.drawMethod}</p>
               <div className="mt-4 flex flex-wrap gap-3">

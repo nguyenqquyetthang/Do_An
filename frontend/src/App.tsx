@@ -16,7 +16,7 @@ const App = () => {
         <TooltipProvider>
           <Toaster />
           <Sonner
-            theme="dark"
+            theme="light"
             toastOptions={{
               style: {
                 background: "hsl(var(--popover))",

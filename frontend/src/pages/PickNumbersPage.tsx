@@ -137,9 +137,11 @@ const PickNumbersPage = () => {
     }
     const result = await createOrder(program.id, selected);
     if ("taken" in result) {
-      setConflicts(result.taken);
-      setSelected((prev) => prev.filter((value) => !result.taken.includes(value)));
-      if (result.error) toast.error(result.error);
+      if (result.taken.length > 0) {
+        setConflicts(result.taken);
+        setSelected((prev) => prev.filter((value) => !result.taken.includes(value)));
+      }
+      toast.error(result.error || "Không thể giữ số, vui lòng thử lại.");
       return;
     }
     toast.success(`Đã giữ ${selected.length} số trong 10 phút.`);

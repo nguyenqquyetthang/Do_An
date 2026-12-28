@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 800" fill="none" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="bg-base" x1="0" y1="0" x2="1440" y2="800" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFDF9" />
+      <stop offset="50%" stop-color="#F2FBF8" />
+      <stop offset="100%" stop-color="#FFF7F0" />
+    </linearGradient>
+    <radialGradient id="orb-teal" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(1140 160) rotate(130) scale(460 420)">
+      <stop offset="0%" stop-color="#14B8A6" stop-opacity="0.22" />
+      <stop offset="60%" stop-color="#0D9488" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#0D9488" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="orb-coral" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(260 640) rotate(40) scale(440 380)">
+      <stop offset="0%" stop-color="#FB923C" stop-opacity="0.20" />
+      <stop offset="60%" stop-color="#F97316" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#F97316" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="orb-mint" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(820 560) rotate(90) scale(360 360)">
+      <stop offset="0%" stop-color="#34D399" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#34D399" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="ribbon-1" x1="120" y1="720" x2="1380" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0D9488" stop-opacity="0.12" />
+      <stop offset="50%" stop-color="#10B981" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#F97316" stop-opacity="0.14" />
+    </linearGradient>
+    <linearGradient id="ribbon-2" x1="0" y1="640" x2="1440" y2="260" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDBA74" stop-opacity="0.18" />
+      <stop offset="50%" stop-color="#5EEAD4" stop-opacity="0.14" />
+      <stop offset="100%" stop-color="#0D9488" stop-opacity="0.10" />
+    </linearGradient>
+    <linearGradient id="glass-card" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.85" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.35" />
+    </linearGradient>
+  </defs>
+
+  <rect width="1440" height="800" fill="url(#bg-base)" />
+  <rect width="1440" height="800" fill="url(#orb-teal)" />
+  <rect width="1440" height="800" fill="url(#orb-coral)" />
+  <rect width="1440" height="800" fill="url(#orb-mint)" />
+
+  <!-- Flowing organic waves -->
+  <path d="M-80 620 C 240 480, 520 710, 860 510 C 1120 355, 1280 420, 1520 210 L 1520 860 L -80 860 Z" fill="url(#ribbon-1)" />
+  <path d="M-60 440 C 280 560, 620 290, 960 420 C 1180 505, 1340 310, 1500 140" stroke="url(#ribbon-2)" stroke-width="52" stroke-linecap="round" fill="none" />
+  <path d="M-40 520 C 310 640, 650 370, 990 490 C 1220 570, 1360 390, 1510 230" stroke="#0D9488" stroke-opacity="0.07" stroke-width="2" fill="none" />
+
+  <!-- Decorative glass geometric accents -->
+  <circle cx="1220" cy="180" r="88" fill="url(#glass-card)" stroke="#14B8A6" stroke-opacity="0.18" stroke-width="1.5" />
+  <circle cx="1310" cy="240" r="42" fill="#FDBA74" fill-opacity="0.22" />
+  <rect x="960" y="90" width="92" height="92" rx="24" transform="rotate(18 960 90)" fill="url(#glass-card)" stroke="#0D9488" stroke-opacity="0.15" stroke-width="1.5" />
+  <rect x="140" y="130" width="64" height="64" rx="18" transform="rotate(-14 140 130)" fill="url(#glass-card)" stroke="#F97316" stroke-opacity="0.18" stroke-width="1.5" />
+  <circle cx="710" cy="140" r="14" fill="#14B8A6" fill-opacity="0.22" />
+  <circle cx="640" cy="650" r="22" fill="#FB923C" fill-opacity="0.20" />
+  <circle cx="1090" cy="660" r="16" fill="#10B981" fill-opacity="0.22" />
+</svg>

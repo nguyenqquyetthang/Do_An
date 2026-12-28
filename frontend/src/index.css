@@ -4,103 +4,105 @@
 
 @layer base {
   :root {
-    /* ===== Surfaces — Midnight Ink ===== */
-    --background: 224 44% 6%;
-    --foreground: 220 30% 96%;
+    /* ===== Surfaces — Warm Ivory & Mint ===== */
+    --background: 40 33% 98%;
+    --foreground: 200 28% 12%;
 
-    --card: 224 40% 9%;
-    --card-foreground: 220 30% 96%;
+    --card: 0 0% 100%;
+    --card-foreground: 200 28% 12%;
 
-    --popover: 224 42% 8%;
-    --popover-foreground: 220 30% 96%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 200 28% 12%;
 
-    /* ===== Brand / action ===== */
-    --primary: 43 96% 56%;
-    --primary-foreground: 224 44% 6%;
+    /* ===== Brand / action — Emerald Teal ===== */
+    --primary: 172 76% 32%;
+    --primary-foreground: 0 0% 100%;
 
-    --secondary: 224 30% 16%;
-    --secondary-foreground: 220 30% 96%;
+    --secondary: 168 28% 94%;
+    --secondary-foreground: 200 28% 14%;
 
-    --muted: 224 28% 14%;
-    --muted-foreground: 220 15% 65%;
+    --muted: 40 20% 94%;
+    --muted-foreground: 200 12% 44%;
 
-    --accent: 224 34% 18%;
-    --accent-foreground: 220 30% 96%;
+    --accent: 168 32% 90%;
+    --accent-foreground: 200 28% 14%;
 
     /* ===== Semantic status ===== */
-    --destructive: 0 72% 51%;
+    --destructive: 0 84% 58%;
     --destructive-foreground: 0 0% 100%;
-    --destructive-text: 0 91% 71%;
+    --destructive-text: 0 72% 44%;
 
-    --success: 160 84% 45%;
-    --success-foreground: 224 44% 6%;
+    --success: 158 72% 36%;
+    --success-foreground: 0 0% 100%;
 
-    --warning: 32 95% 58%;
-    --warning-foreground: 224 44% 6%;
+    --warning: 28 92% 48%;
+    --warning-foreground: 0 0% 100%;
 
     /* ===== Lines & focus ===== */
-    --border: 224 20% 22%;
-    --input: 224 18% 44%;
-    --ring: 43 96% 56%;
+    --border: 168 18% 88%;
+    --input: 168 16% 80%;
+    --ring: 172 76% 32%;
 
     --radius: 0.75rem;
 
-    /* ===== Gold / verification ===== */
-    --gold: 43 96% 56%;
-    --gold-soft: 43 96% 72%;
-    --gold-deep: 32 90% 44%;
-    --verified: 160 84% 45%;
-    --verified-text: 158 64% 52%;
+    /* ===== Accent / verification ===== */
+    --gold: 20 90% 52%;
+    --gold-soft: 28 95% 60%;
+    --gold-deep: 16 84% 44%;
+    --verified: 158 72% 36%;
+    --verified-text: 158 76% 28%;
 
     /* ===== Ticket states ===== */
-    --state-available-bg: 224 30% 13%;
-    --state-available-border: 224 18% 44%;
-    --state-available-fg: 220 30% 96%;
+    --state-available-bg: 0 0% 100%;
+    --state-available-border: 168 18% 82%;
+    --state-available-fg: 200 28% 14%;
 
-    --state-mine-bg: 43 96% 56%;
-    --state-mine-fg: 224 44% 6%;
-    --state-mine-ring: 43 96% 72%;
+    --state-mine-bg: 172 76% 32%;
+    --state-mine-fg: 0 0% 100%;
+    --state-mine-ring: 172 70% 68%;
 
-    --state-other-bg: 268 45% 24%;
-    --state-other-border: 268 80% 66%;
-    --state-other-fg: 268 100% 90%;
+    --state-other-bg: 262 83% 96%;
+    --state-other-border: 262 60% 72%;
+    --state-other-fg: 262 55% 40%;
 
-    --state-sold-bg: 224 16% 16%;
-    --state-sold-fg: 220 10% 58%;
+    --state-sold-bg: 40 16% 92%;
+    --state-sold-fg: 200 10% 56%;
 
-    --state-off-bg: 224 30% 10%;
-    --state-off-border: 224 14% 30%;
-    --state-off-fg: 220 8% 50%;
+    --state-off-bg: 40 15% 95%;
+    --state-off-border: 40 14% 86%;
+    --state-off-fg: 200 10% 64%;
 
     /* ===== Gradients ===== */
-    --gradient-gold: linear-gradient(135deg, hsl(48 100% 66%) 0%, hsl(43 96% 56%) 52%, hsl(32 90% 44%) 100%);
-    --gradient-ink: linear-gradient(180deg, hsl(224 44% 9%) 0%, hsl(224 44% 5%) 100%);
-    --gradient-hero: radial-gradient(120% 70% at 50% -10%, hsl(43 96% 56% / 0.14) 0%, transparent 62%),
-      linear-gradient(180deg, hsl(224 46% 9%) 0%, hsl(224 44% 5%) 100%);
-    --gradient-verified: linear-gradient(135deg, hsl(160 84% 45%) 0%, hsl(172 76% 40%) 100%);
-    --gradient-violet: linear-gradient(135deg, hsl(268 80% 60%) 0%, hsl(288 70% 44%) 100%);
-    --gradient-panel: linear-gradient(160deg, hsl(224 40% 11%) 0%, hsl(224 44% 7%) 100%);
+    --gradient-gold: linear-gradient(135deg, hsl(172 76% 34%) 0%, hsl(158 72% 38%) 100%);
+    --gradient-ink: linear-gradient(180deg, hsl(0 0% 100%) 0%, hsl(40 30% 97%) 100%);
+    --gradient-hero: radial-gradient(60% 70% at 15% 10%, hsl(172 80% 45% / 0.10) 0%, transparent 60%),
+      radial-gradient(50% 60% at 85% 20%, hsl(24 95% 60% / 0.10) 0%, transparent 60%),
+      radial-gradient(45% 55% at 50% 100%, hsl(158 75% 45% / 0.08) 0%, transparent 65%),
+      linear-gradient(180deg, hsl(40 33% 99%) 0%, hsl(40 33% 97%) 100%);
+    --gradient-verified: linear-gradient(135deg, hsl(158 72% 38%) 0%, hsl(172 74% 34%) 100%);
+    --gradient-violet: linear-gradient(135deg, hsl(252 80% 60%) 0%, hsl(268 70% 52%) 100%);
+    --gradient-panel: linear-gradient(165deg, hsl(0 0% 100%) 0%, hsl(168 35% 98%) 100%);
 
-    /* Gradient theo nhóm giải thưởng (hero của thẻ chương trình) */
-    --gradient-tech: linear-gradient(140deg, hsl(224 65% 24%) 0%, hsl(224 44% 7%) 72%);
-    --gradient-vehicle: linear-gradient(140deg, hsl(268 50% 26%) 0%, hsl(224 44% 7%) 72%);
-    --gradient-cash: linear-gradient(140deg, hsl(43 85% 28%) 0%, hsl(224 44% 7%) 72%);
-    --gradient-travel: linear-gradient(140deg, hsl(190 65% 22%) 0%, hsl(224 44% 7%) 72%);
-    --gradient-home: linear-gradient(140deg, hsl(160 55% 20%) 0%, hsl(224 44% 7%) 72%);
-    --gradient-other: linear-gradient(140deg, hsl(224 30% 20%) 0%, hsl(224 44% 7%) 72%);
+    /* Gradient pastel có chiều sâu theo nhóm giải thưởng */
+    --gradient-tech: linear-gradient(135deg, hsl(214 95% 90%) 0%, hsl(228 95% 95%) 55%, hsl(240 100% 98%) 100%);
+    --gradient-vehicle: linear-gradient(135deg, hsl(258 88% 91%) 0%, hsl(275 88% 96%) 55%, hsl(290 100% 98%) 100%);
+    --gradient-cash: linear-gradient(135deg, hsl(38 96% 88%) 0%, hsl(45 96% 94%) 55%, hsl(52 100% 98%) 100%);
+    --gradient-travel: linear-gradient(135deg, hsl(192 92% 89%) 0%, hsl(202 95% 95%) 55%, hsl(210 100% 98%) 100%);
+    --gradient-home: linear-gradient(135deg, hsl(156 76% 89%) 0%, hsl(165 80% 95%) 55%, hsl(172 90% 98%) 100%);
+    --gradient-other: linear-gradient(135deg, hsl(216 40% 90%) 0%, hsl(214 40% 95%) 55%, hsl(210 40% 98%) 100%);
 
     /* ===== Patterns (non-color state cues) ===== */
-    --pattern-other: repeating-linear-gradient(45deg, hsl(268 100% 90% / 0.3) 0 2px, transparent 2px 7px);
-    --pattern-sold: repeating-linear-gradient(0deg, hsl(220 30% 96% / 0.09) 0 1px, transparent 1px 5px);
-    --pattern-off: repeating-linear-gradient(-45deg, hsl(220 30% 96% / 0.1) 0 1px, transparent 1px 9px);
+    --pattern-other: repeating-linear-gradient(45deg, hsl(262 60% 72% / 0.16) 0 2px, transparent 2px 7px);
+    --pattern-sold: repeating-linear-gradient(0deg, hsl(215 16% 58% / 0.08) 0 1px, transparent 1px 5px);
+    --pattern-off: repeating-linear-gradient(-45deg, hsl(215 16% 58% / 0.09) 0 1px, transparent 1px 9px);
 
     /* ===== Elevation ===== */
-    --shadow-e1: 0 1px 2px hsl(224 60% 2% / 0.6);
-    --shadow-e2: 0 4px 14px -4px hsl(224 60% 2% / 0.7), inset 0 1px 0 hsl(220 40% 100% / 0.05);
-    --shadow-e3: 0 16px 40px -12px hsl(224 60% 2% / 0.85), 0 0 0 1px hsl(224 20% 24%);
-    --shadow-glow-gold: 0 0 0 1px hsl(43 96% 56% / 0.55), 0 0 28px -6px hsl(43 96% 56% / 0.5);
-    --shadow-glow-verified: 0 0 0 1px hsl(160 84% 45% / 0.5), 0 0 26px -6px hsl(160 84% 45% / 0.38);
-    --shadow-inset: inset 0 1px 0 hsl(220 40% 100% / 0.06);
+    --shadow-e1: 0 1px 2px hsl(222 47% 11% / 0.05), 0 1px 3px hsl(222 47% 11% / 0.04);
+    --shadow-e2: 0 6px 20px -6px hsl(222 47% 11% / 0.09), 0 2px 6px -2px hsl(222 47% 11% / 0.05);
+    --shadow-e3: 0 20px 44px -12px hsl(222 47% 11% / 0.14), 0 0 0 1px hsl(214 32% 90%);
+    --shadow-glow-gold: 0 4px 14px -3px hsl(221 83% 53% / 0.32), 0 0 0 1px hsl(221 83% 53% / 0.2);
+    --shadow-glow-verified: 0 4px 14px -3px hsl(158 64% 40% / 0.28), 0 0 0 1px hsl(158 64% 40% / 0.25);
+    --shadow-inset: inset 0 1px 0 hsl(0 0% 100% / 0.8);
 
     /* ===== Typography ===== */
     --font-sans: "Be Vietnam Pro", "Inter", system-ui, sans-serif;

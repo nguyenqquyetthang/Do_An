@@ -17,7 +17,7 @@ const ResultsPage = () => {
     <div className="container py-10">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-extrabold tracking-[-0.02em] sm:text-[30px]">Kết quả quay số</h1>
+          <h1 className="text-2xl font-extrabold tracking-[-0.02em] sm:text-[30px]">Bảng kết quả</h1>
           <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
             Kết quả được công bố theo hình thức quay của từng chương trình và đối chiếu với vé đã thanh toán.
           </p>

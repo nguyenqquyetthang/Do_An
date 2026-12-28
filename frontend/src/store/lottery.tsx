@@ -152,7 +152,7 @@ function normalizeProgram(program: Program): Program {
   return {
     id: String(raw.program_id),
     code: String(raw.program_code ?? raw.program_id),
-    name: String(raw.program_name ?? "Chương trình quay số"),
+    name: String(raw.program_name ?? "Chương trình dự thưởng"),
     description: String(raw.description ?? ""),
     prizeName: String(firstPrize?.prize_name ?? "Giải thưởng"),
     prizeValue: Number(raw.prize_value ?? firstPrize?.estimated_value ?? 0),

@@ -138,7 +138,7 @@ const AdminProgramCreatePage = () => {
     }
     const program = await createProgram({
       name,
-      description: description.trim() || `${name} — chương trình quay số do ${currentUser?.name ?? "ban tổ chức"} tạo.`,
+      description: description.trim() || `${name} — chương trình do ${currentUser?.name ?? "ban tổ chức"} tạo.`,
       prizeName,
       ticketPrice: priceValue,
       totalNumbers: totalNumbersValue,
@@ -163,7 +163,7 @@ const AdminProgramCreatePage = () => {
     <div className="space-y-6">
       <SectionHeading
         eyebrow="Tạo chương trình"
-        title="Chương trình quay số mới"
+        title="Chương trình mới"
         description="Cấu hình giải thưởng, dải số, giá vé và thời gian mở bán. Commitment được sinh ngay khi tạo."
         action={
           <div className="flex flex-wrap gap-3">
@@ -192,7 +192,7 @@ const AdminProgramCreatePage = () => {
                   id="name"
                   value={name}
                   onChange={(event) => setName(event.target.value)}
-                  placeholder="Ví dụ: Quay số mừng xuân 2026"
+                  placeholder="Ví dụ: Chương trình mừng xuân 2026"
                 />
               </div>
               <div>
@@ -229,7 +229,7 @@ const AdminProgramCreatePage = () => {
                   id="description"
                   value={description}
                   onChange={(event) => setDescription(event.target.value)}
-                  placeholder="Mô tả ngắn về giải thưởng, thể lệ và thời gian quay số."
+                  placeholder="Mô tả ngắn về giải thưởng, thể lệ và thời gian công bố."
                 />
               </div>
             </div>

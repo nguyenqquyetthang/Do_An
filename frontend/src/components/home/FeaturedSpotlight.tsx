@@ -15,15 +15,69 @@ export function FeaturedSpotlight({ program }: { program?: Program }) {
 
   if (!program) {
     return (
-      <div className="flex min-h-[360px] items-center justify-center rounded-xl border border-border bg-card p-8 text-center shadow-e2">
-        <div>
-          <Ticket className="mx-auto h-8 w-8 text-muted-foreground" />
-          <h3 className="mt-4 text-lg font-semibold">Chưa có chương trình đang mở</h3>
-          <p className="mt-2 text-sm text-muted-foreground">
-            Các chương trình sẽ xuất hiện tại đây sau khi được Admin phê duyệt.
+      <div className="relative overflow-hidden rounded-2xl border border-border bg-white p-6 shadow-e3 sm:p-7">
+        <div
+          className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-blue-500/10 blur-3xl"
+          aria-hidden
+        />
+        <div
+          className="pointer-events-none absolute -bottom-16 -left-16 h-56 w-56 rounded-full bg-violet-500/10 blur-3xl"
+          aria-hidden
+        />
+        <div className="relative flex items-center justify-between gap-3">
+          <Badge className="border border-orange-200 bg-orange-50 text-orange-700 hover:bg-orange-50">
+            <Sparkles className="h-3 w-3 text-orange-500" />
+            Sẵn sàng tham gia
+          </Badge>
+          <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
+            SHA-256 Verified
+          </span>
+        </div>
+
+        <div className="relative mt-5 rounded-xl border border-teal-100 bg-gradient-to-br from-teal-50/90 via-emerald-50/60 to-amber-50/70 p-5">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-teal-700">
+                Bảng chọn số trực quan
+              </p>
+              <h3 className="mt-1 text-lg font-bold text-foreground">Chưa có chương trình đang mở</h3>
+            </div>
+            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-white text-teal-600 shadow-e1 ring-1 ring-teal-100">
+              <Ticket className="h-5 w-5" />
+            </span>
+          </div>
+
+          <div className="mt-4 grid grid-cols-5 gap-2">
+            {["01", "08", "16", "24", "39"].map((num, idx) => (
+              <div
+                key={num}
+                className={
+                  idx === 2
+                    ? "flex h-10 items-center justify-center rounded-lg bg-gradient-gold font-mono-nums text-sm font-bold text-white shadow-e2"
+                    : "flex h-10 items-center justify-center rounded-lg border border-teal-200/80 bg-white/90 font-mono-nums text-sm font-semibold text-slate-700"
+                }
+              >
+                {num}
+              </div>
+            ))}
+          </div>
+          <p className="mt-4 text-[13px] leading-relaxed text-muted-foreground">
+            Các chương trình sẽ tự động hiển thị tại đây ngay khi kết nối dữ liệu và được Admin phê duyệt mở bán.
           </p>
-          <Button asChild variant="outline" className="mt-5">
-            <Link to="/chuong-trinh">Xem danh sách chương trình</Link>
+        </div>
+
+        <div className="relative mt-5 flex flex-col gap-3 sm:flex-row">
+          <Button asChild className="flex-1">
+            <Link to="/chuong-trinh">
+              <Ticket className="h-4 w-4" />
+              Xem danh sách chương trình
+            </Link>
+          </Button>
+          <Button asChild variant="outline">
+            <Link to="/ket-qua">
+              Xem kết quả
+              <ArrowRight className="h-4 w-4" />
+            </Link>
           </Button>
         </div>
       </div>
@@ -36,17 +90,19 @@ export function FeaturedSpotlight({ program }: { program?: Program }) {
   const endAt = new Date(program.endAt).getTime();
 
   return (
-    <div className="relative overflow-hidden rounded-xl border border-gold/25 bg-gradient-panel p-5 shadow-e2 sm:p-6">
+    <div className="relative overflow-hidden rounded-2xl border border-border bg-card p-5 shadow-e3 sm:p-6">
       <div
-        className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full bg-primary/15 blur-3xl"
+        className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full bg-primary/10 blur-3xl"
         aria-hidden
       />
       <div className="relative flex flex-wrap items-center justify-between gap-3">
-        <Badge variant="soft">
-          <Sparkles className="h-3 w-3" />
+        <Badge className="border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-50">
+          <Sparkles className="h-3 w-3 text-amber-600" />
           Giải thưởng nổi bật
         </Badge>
-        <span className="font-mono-nums text-[12px] text-muted-foreground">{program.code}</span>
+        <span className="rounded-full bg-secondary px-2.5 py-0.5 font-mono-nums text-[12px] font-medium text-muted-foreground">
+          {program.code}
+        </span>
       </div>
 
       <div className="relative mt-4 grid gap-5 sm:grid-cols-[1.1fr_0.9fr]">
